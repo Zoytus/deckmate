@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Deckmate: página de depuração</title>
+    <style>
+      :root { --light: #dfe8ee; --dark: #6f96b4; --bg: #1f2326; --panel: #2a2f33; --text: #e8edf1; }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+      main { display: flex; gap: 20px; padding: 16px; flex-wrap: wrap; justify-content: center; }
+      #board { display: grid; grid-template-columns: repeat(8, 1fr); width: min(92vw, 560px); aspect-ratio: 1; border: 4px solid #15181a; user-select: none; }
+      .sq { position: relative; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+      .sq.l { background: var(--light); } .sq.d { background: var(--dark); }
+      .sq.last { box-shadow: inset 0 0 0 999px rgba(255, 214, 90, .38); }
+      .sq.sel { box-shadow: inset 0 0 0 999px rgba(255, 214, 90, .6); }
+      .sq.check { background: radial-gradient(circle, #ff4d4d 0%, rgba(255,77,77,.55) 45%, transparent 75%), var(--dark); }
+      .sq .pc { font-size: min(9vw, 54px); line-height: 1; pointer-events: none; }
+      .pc.w { color: #fbfbfb; text-shadow: 0 0 2px #000, 0 0 1px #000, 0 2px 2px rgba(0,0,0,.4); }
+      .pc.b { color: #3a3a3a; text-shadow: 0 0 1px #fff, 0 2px 2px rgba(0,0,0,.4); }
+      .sq .dot { position: absolute; width: 28%; height: 28%; border-radius: 50%; background: rgba(20, 30, 40, .28); pointer-events: none; }
+      .sq .ring { position: absolute; inset: 4%; border-radius: 50%; border: 5px solid rgba(20, 30, 40, .28); pointer-events: none; }
+      .coord { position: absolute; font-size: 11px; font-weight: 700; pointer-events: none; }
+      .coord.r { top: 2px; left: 4px; } .coord.f { bottom: 1px; right: 4px; }
+      .sq.l .coord { color: var(--dark); } .sq.d .coord { color: var(--light); }
+      aside { background: var(--panel); padding: 12px; border-radius: 8px; width: min(92vw, 360px); display: flex; flex-direction: column; gap: 10px; }
+      button, select, input { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid #444; background: #3a4146; color: var(--text); }
+      button:hover { background: #48525a; }
+      .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+      #status { font-size: 16px; font-weight: 600; min-height: 22px; }
+      #moves { max-height: 220px; overflow: auto; font-family: ui-monospace, monospace; background: #22272b; padding: 6px; border-radius: 6px; }
+      #engine { font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; background: #22272b; padding: 6px; border-radius: 6px; min-height: 48px; }
+      #fen { width: 100%; font-family: ui-monospace, monospace; font-size: 12px; }
+      .note { opacity: .6; font-size: 12px; }
+      #cards { display: flex; flex-direction: column; gap: 6px; min-height: 24px; }
+      .card { border-radius: 8px; padding: 8px 10px; border: 2px solid transparent; cursor: pointer; }
+      .card.attack { background: #3b3420; border-color: #e0b84a; }
+      .card.defense { background: #3a2326; border-color: #e0605a; }
+      .card .t { font-weight: 700; } .card .s { font-size: 12px; opacity: .8; }
+      .sq.key { box-shadow: inset 0 0 0 4px #ffd34d, inset 0 0 22px 6px rgba(255, 211, 77, .7); }
+      .sq.target { box-shadow: inset 0 0 0 4px #ff5a4d; }
+      .sq.threat { box-shadow: inset 0 0 0 4px #ff5a4d, inset 0 0 22px 6px rgba(255, 90, 77, .6); }
+      .pc.ghost { opacity: .45; filter: drop-shadow(0 0 6px #9fe3ff); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div id="board" aria-label="Tabuleiro"></div>
+      <aside>
+        <div id="status"></div>
+        <div class="row">
+          <button id="new">Novo jogo</button>
+          <button id="undo">Desfazer</button>
+          <button id="flip">Girar</button>
+          <button id="go">Motor joga agora</button>
+        </div>
+        <div class="row">
+          <label>Computador: <select id="cpu"><option value="none">ninguém</option><option value="b" selected>pretas</option><option value="w">brancas</option></select></label>
+          <label>Prof.: <select id="depth"><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option></select></label>
+          <label>Promoção: <select id="promo"><option value="q">Dama</option><option value="r">Torre</option><option value="b">Bispo</option><option value="n">Cavalo</option></select></label>
+        </div>
+        <div class="row">
+          <label>Dicas: <select id="hintmode"><option value="off">Desligado</option><option value="advanced">Avançado</option><option value="beginner" selected>Iniciante</option></select></label>
+        </div>
+        <div id="cards"></div>
+        <div id="moves"></div>
+        <div id="engine"></div>
+        <input id="fen" spellcheck="false" />
+        <div class="row"><button id="loadfen">Carregar FEN</button><button id="copypgn">Copiar PGN</button></div>
+        <div class="note">Página de depuração da etapa 1 (regras e motor). Não é o visual final.</div>
+      </aside>
+    </main>
+    <script type="module" src="/src/debug/main.ts"></script>
+  </body>
+</html>

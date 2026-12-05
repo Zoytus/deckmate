@@ -3,14 +3,18 @@
  * (dourado = sua tática, vermelho = ameaça do adversário). Som curto quando uma carta acende.
  */
 import { CARDS, type TacticId } from '../tactics/cards';
-import type { TacticReport, ThemeHit } from '../tactics/analyze';
+import type { TacticReport } from '../tactics/analyze';
+import { cardName, cardHint, t } from './i18n';
 import { cardArt } from './cardArt';
 
 export interface ActiveCard {
   id: TacticId;
   side: 'attack' | 'defense';
-  report: TacticReport;
-  theme: ThemeHit;
+  /** Linha da análise (só nas táticas encontradas pela busca). */
+  report?: TacticReport;
+  theme: { key: string; targets: string[] };
+  /** 'state': situação já presente no tabuleiro (carta acende mais fraca). */
+  kind: 'tactic' | 'state';
 }
 
 const CSS = `
@@ -34,6 +38,9 @@ const CSS = `
 .dk.on .nm { color: #fff; }
 .dk.on .in::after { content: ''; position: absolute; inset: -40%; background: linear-gradient(115deg, transparent 40%, rgba(255,255,255,.28) 50%, transparent 60%);
   transform: translateX(-60%); animation: dkShine 2.8s ease-in-out .3s infinite; pointer-events: none; }
+.dk.on.weak { box-shadow: 0 0 8px rgba(255,190,50,.28); filter: saturate(.75); }
+.dk.on.weak.defense { box-shadow: 0 0 8px rgba(255,70,60,.3); }
+.dk.on.weak .in::after { animation: none; display: none; }
 .dk.sel { outline: 2px solid #fff; outline-offset: 2px; }
 @keyframes dkIn { 0% { transform: rotateY(90deg) scale(.9); } 100% { transform: rotateY(0) scale(1); } }
 @keyframes dkShine { 0% { transform: translateX(-60%); } 55%, 100% { transform: translateX(60%); } }
@@ -77,14 +84,15 @@ export class Deck {
       el.dataset.id = c.id;
       el.title = `${c.name}: ${c.hint}`;
       el.innerHTML = `<div class="in"><div class="art">${cardArt(c.id)}</div><div class="nm"></div><div class="sd"></div></div>`;
-      (el.querySelector('.nm') as HTMLElement).textContent = c.name;
       el.onclick = () => {
-        const a = this.active.find((x) => x.id === c.id && x.side === 'attack') ?? this.active.find((x) => x.id === c.id);
+        const mine = this.active.filter((x) => x.id === c.id);
+        const a = mine.find((x) => x.kind === 'tactic' && x.side === 'attack') ?? mine.find((x) => x.kind === 'tactic') ?? mine[0];
         if (a) this.onUse(a);
       };
       root.appendChild(el);
       this.els.set(c.id, el);
     }
+    this.paint();
     // O navegador só libera áudio depois de um gesto do usuário
     const unlock = () => {
       if (!audio) { try { audio = new AudioContext(); } catch { audio = null; } }
@@ -103,20 +111,30 @@ export class Deck {
   update(active: ActiveCard[]): void {
     this.active = active;
     const key = active.map((a) => a.id + a.side).sort().join('|');
-    const newOnes = active.filter((a) => !this.lastKey.split('|').includes(a.id + a.side));
-    for (const c of CARDS) {
-      const el = this.els.get(c.id)!;
-      const sides = new Set(active.filter((a) => a.id === c.id).map((a) => a.side));
-      const want = sides.size === 2 ? 'dk on both' : sides.has('attack') ? 'dk on attack' : sides.has('defense') ? 'dk on defense' : 'dk';
-      if (el.className.replace(' sel', '') !== want) el.className = want;
-      const sd = el.querySelector('.sd') as HTMLElement;
-      sd.textContent = sides.size === 2 ? 'Ataque e ameaça' : sides.has('attack') ? 'Sua tática' : sides.has('defense') ? 'Ameaça' : '';
-      const nm = el.querySelector('.nm') as HTMLElement;
-      const mate = active.find((a) => a.id === 'mate' && c.id === 'mate');
-      nm.textContent = mate?.report.mateIn ? `Mate em ${mate.report.mateIn}` : c.name;
-    }
+    // Som só para táticas da análise (situações na posição acendem em silêncio)
+    const newOnes = active.filter((a) => a.kind === 'tactic' && !this.lastKey.split('|').includes(a.id + a.side));
+    this.paint();
     if (key !== this.lastKey && newOnes.length) this.chime(newOnes.some((a) => a.side === 'attack'), newOnes.some((a) => a.side === 'defense'));
     this.lastKey = key;
+  }
+
+  /** Redesenha nomes e estados (também ao trocar o idioma). */
+  paint(): void {
+    for (const c of CARDS) {
+      const el = this.els.get(c.id)!;
+      const mine = this.active.filter((a) => a.id === c.id);
+      const sides = new Set(mine.map((a) => a.side));
+      const weak = mine.length > 0 && mine.every((a) => a.kind === 'state');
+      let want = sides.size === 2 ? 'dk on both' : sides.has('attack') ? 'dk on attack' : sides.has('defense') ? 'dk on defense' : 'dk';
+      if (weak) want += ' weak';
+      const sel = el.classList.contains('sel');
+      if (el.className.replace(' sel', '') !== want) el.className = want + (sel ? ' sel' : '');
+      const sd = el.querySelector('.sd') as HTMLElement;
+      sd.textContent = !mine.length ? '' : weak ? t('onBoard') : sides.size === 2 ? t('both') : sides.has('attack') ? t('yourTactic') : t('threat');
+      const mate = mine.find((a) => a.report?.mateIn);
+      (el.querySelector('.nm') as HTMLElement).textContent = cardName(c.id, mate?.report?.mateIn);
+      el.title = `${cardName(c.id)}: ${cardHint(c.id)}`;
+    }
   }
 
   select(id: TacticId | null): void {

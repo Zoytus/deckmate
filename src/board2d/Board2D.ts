@@ -5,6 +5,7 @@
  */
 import { marbleImage, drawBoard } from '../board3d/marble';
 import { pieceSvg } from './pieces2d';
+import { paintEffects } from './effects';
 import type { TacticId } from '../tactics/cards';
 
 export interface MoveAnim {
@@ -31,6 +32,8 @@ export interface Effect {
   side: 'attack' | 'defense';
   key: string;
   targets: string[];
+  /** 'state': situação já presente no tabuleiro; 'tactic': linha encontrada pela análise. */
+  kind?: 'tactic' | 'state';
 }
 
 const FILES = 'abcdefgh';
@@ -449,104 +452,12 @@ export class Board2D {
   }
 
   private drawEffects(): void {
-    this.fxUnder.innerHTML = '';
-    this.fxOver.innerHTML = '';
-    const defs = this.el('defs', {}, this.fxUnder);
-    const blur = this.el('filter', { id: 'b2glow', x: '-50%', y: '-50%', width: '200%', height: '200%' }, defs);
-    this.el('feGaussianBlur', { stdDeviation: 7 }, blur);
-    for (const f of this.effects) this.drawEffect(f);
-  }
-
-  /** Feixe brilhante de a até b (por baixo das peças). */
-  private beam(a: string, b: string, color: string): void {
-    const [x1, y1] = this.center(a);
-    const [x2, y2] = this.center(b);
-    const g = this.el('g', { class: 'grow' }, this.fxUnder);
-    this.el('line', { x1, y1, x2, y2, stroke: color, 'stroke-width': 30, 'stroke-linecap': 'round', opacity: 0.55, filter: 'url(#b2glow)', class: 'pulse' }, g);
-    this.el('line', { x1, y1, x2, y2, stroke: color, 'stroke-width': 9, 'stroke-linecap': 'round', opacity: 0.95, class: 'flow' }, g);
-  }
-
-  /** Anel pulsante em volta da casa (por cima das peças). */
-  private ring(sq: string, color: string, r = 44): void {
-    const [x, y] = this.center(sq);
-    const g = this.el('g', { class: 'grow' }, this.fxOver);
-    this.el('circle', { cx: x, cy: y, r, fill: 'none', stroke: color, 'stroke-width': 7, class: 'pulse' }, g);
-  }
-
-  private glow(sq: string, color: string): void {
-    const [x, y] = this.center(sq);
-    this.el('circle', { cx: x, cy: y, r: 46, fill: color, opacity: 0.45, filter: 'url(#b2glow)', class: 'pulse' }, this.fxUnder);
-  }
-
-  /** Selo no canto superior direito da casa: cadeado, exclamação ou estrela. */
-  private badge(sq: string, color: string, kind: 'lock' | '!' | 'x2'): void {
-    const [cx, cy] = this.center(sq);
-    // Cadeado e ×2 no canto superior direito; "!" no superior esquerdo, para não se cobrirem
-    const x = kind === '!' ? cx - 30 : cx + 30;
-    const y = cy - 32;
-    const g = this.el('g', { class: kind === 'lock' ? 'lock' : 'grow' }, this.fxOver);
-    this.el('circle', { cx: x, cy: y, r: 17, fill: color, stroke: '#1d2124', 'stroke-width': 3 }, g);
-    if (kind === 'lock') {
-      this.el('path', { d: `M${x - 6} ${y - 1} v-5 a6 6 0 0 1 12 0 v5`, fill: 'none', stroke: '#1d2124', 'stroke-width': 3.2 }, g);
-      this.el('rect', { x: x - 9, y: y - 2, width: 18, height: 13, rx: 2.5, fill: '#1d2124' }, g);
-    } else {
-      const t = this.el('text', { x, y: y + 7, 'text-anchor': 'middle', 'font-size': 20, 'font-weight': 800, fill: '#1d2124', 'font-family': 'Segoe UI, system-ui, sans-serif' }, g);
-      t.textContent = kind === '!' ? '!' : '×2';
-    }
-  }
-
-  private drawEffect(f: Effect): void {
-    const color = f.side === 'attack' ? '#ffc83a' : '#ff4d4d';
-    const [t0, t1] = f.targets;
-    switch (f.id) {
-      case 'pin':
-        // Feixe de quem crava até a peça de trás, cadeado na peça cravada e anel no alvo de trás
-        if (t0 && t1) this.beam(t0, t1, color);
-        this.glow(f.key, color);
-        this.badge(f.key, color, 'lock');
-        if (t1) this.ring(t1, color);
-        break;
-      case 'skewer':
-        if (t1) this.beam(f.key, t1, color);
-        if (t0) this.ring(t0, color);
-        if (t1) this.ring(t1, color, 36);
-        break;
-      case 'fork':
-        for (const t of f.targets) { this.beam(f.key, t, color); this.ring(t, color); }
-        this.glow(f.key, color);
-        this.badge(f.key, color, 'x2');
-        break;
-      case 'discoveredAttack':
-      case 'discoveredCheck':
-        if (t0 && t1) this.beam(t0, t1, color);
-        this.glow(f.key, color);
-        break;
-      case 'doubleCheck':
-        for (const t of f.targets) this.ring(t, color);
-        this.glow(f.key, color);
-        break;
-      case 'trappedPiece':
-        // Peça sem fuga: anel no alvo e feixe de quem o ataca
-        for (const t of f.targets) this.beam(t, f.key, color);
-        this.glow(f.key, color);
-        this.ring(f.key, color);
-        this.badge(f.key, color, '!');
-        break;
-      case 'removeDefender':
-      case 'deflection':
-      case 'attraction':
-        this.glow(f.key, color);
-        for (const t of f.targets) { this.beam(f.key, t, color); this.ring(t, color); }
-        break;
-      case 'mate':
-      case 'backRankMate':
-        for (const t of f.targets) { this.glow(t, '#ff3030'); this.ring(t, '#ff3030'); }
-        this.glow(f.key, color);
-        break;
-      default:
-        this.glow(f.key, color);
-        this.ring(f.key, color);
-    }
+    paintEffects({
+      under: this.fxUnder,
+      over: this.fxOver,
+      center: (sq) => this.center(sq),
+      pieceEl: (sq) => this.pieces.get(sq),
+    }, this.effects, this.pieces.values());
   }
 
   // ------------------------------------------------------------ entrada

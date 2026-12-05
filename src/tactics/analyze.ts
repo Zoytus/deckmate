@@ -57,7 +57,7 @@ export interface AnalysisResult {
   defense: TacticReport | null;
 }
 
-const VAL = [0, 1, 3, 3, 5, 9, 99];
+export const VAL = [0, 1, 3, 3, 5, 9, 99];
 const MATE_V = 1_000_000;
 
 interface Step {
@@ -119,13 +119,13 @@ function materialQ(pos: Position, alpha: number, beta: number, depth: number, pv
   return best;
 }
 
-function isHanging(b: Position, sq: number): boolean {
+export function isHanging(b: Position, sq: number): boolean {
   const p = b.board[sq];
   return b.attackersOf(sq, pieceColor(p)).length === 0;
 }
 
 /** Peça atacada e (sem defesa ou atacada por peça de menor valor). */
-function isInBadSpot(b: Position, sq: number): boolean {
+export function isInBadSpot(b: Position, sq: number): boolean {
   const p = b.board[sq];
   if (!p) return false;
   const enemy = (pieceColor(p) ^ 1) as Color;
@@ -135,7 +135,7 @@ function isInBadSpot(b: Position, sq: number): boolean {
   return att.some((a) => VAL[pieceType(b.board[a])] < VAL[pieceType(p)]);
 }
 
-function between(a: number, b: number): number[] {
+export function between(a: number, b: number): number[] {
   const df = sqFile(b) - sqFile(a);
   const dr = sqRank(b) - sqRank(a);
   if (!(df === 0 || dr === 0 || Math.abs(df) === Math.abs(dr))) return [];
@@ -150,7 +150,7 @@ function between(a: number, b: number): number[] {
  * Absoluta: atrás está o rei. Relativa: atrás está peça mais valiosa que a cravada e
  * (mais valiosa que a peça que crava, ou sem defesa).
  */
-function pinOf(b: Position, sq: number, pov: Color): { pinner: number; behind: number } | null {
+export function pinOf(b: Position, sq: number, pov: Color): { pinner: number; behind: number } | null {
   const a = b.board[sq];
   if (!a || pieceColor(a) === pov || pieceType(a) === KING) return null;
   for (const d of KING_DIRS) {

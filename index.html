@@ -26,6 +26,7 @@
       .card { border-radius: 8px; padding: 8px 10px; border: 2px solid transparent; color: var(--text); cursor: pointer; }
       .card.attack { background: #3b3420; border-color: var(--gold); }
       .card.defense { background: #3a2326; border-color: var(--red); }
+      .card.state { border-style: dashed; opacity: .92; }
       .card .t { font-weight: 700; } .card .s { font-size: 12px; opacity: .85; }
       #moves { flex: 1; min-height: 80px; overflow: auto; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
       #moves .mv { display: grid; grid-template-columns: 34px 1fr 1fr; padding: 1px 4px; }
@@ -77,6 +78,7 @@
         <div class="box row">
           <label>Adversário <select id="opp"><option value="cpu-b" selected>Computador (você de brancas)</option><option value="cpu-w">Computador (você de pretas)</option><option value="human">Dois jogadores (mesmo aparelho)</option><option value="online">Online (amigo por link)</option></select></label>
           <label>Dicas <select id="hint"><option value="beginner" selected>Iniciante</option><option value="advanced">Avançado</option><option value="off">Desligado</option></select></label>
+          <label>Cartas <select id="lang"><option value="pt">Português</option><option value="en">English</option></select></label>
         </div>
         <div class="box" id="onlineBox" style="display:none">
           <div id="onlineStatus"></div>

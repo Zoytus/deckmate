@@ -1,6 +1,6 @@
 # Deckmate
 
-Xadrez no navegador com cartas de táticas: quando existe uma tática real no próximo lance (garfo, cravada, espetada, ataque descoberto, peça pendurada, mate em N...), a carta acende. No modo Iniciante o tabuleiro mostra onde está a tática e a carta simula a linha com peças fantasmas; no modo Avançado só a carta acende.
+Xadrez no navegador com cartas de táticas: quando existe uma tática real no próximo lance (garfo, cravada, espetada, ataque descoberto, peça presa, mate em N...), a carta acende. Situações já presentes no tabuleiro (uma cravada, uma bateria, um defensor sobrecarregado) acendem a carta mais fraca, com o rótulo "Na posição". No modo Iniciante cada tática tem um efeito próprio no tabuleiro (cravada congela a peça, espetada é um laser vermelho que atravessa até a peça de trás, garfo mira os alvos, ataque descoberto é um raio-x, peça presa fica numa jaula, defensor tem escudo trincado, promoção tem coluna dourada, corredor fraco tem faixa vermelha) e a carta simula a linha com peças fantasmas; no modo Avançado só a carta acende. Nomes e descrições das cartas em português ou inglês.
 
 Jogar: https://zoytus.github.io/deckmate/
 

@@ -4,9 +4,10 @@ import { Game, type PromotionPiece, type MoveRecord } from '../game/game';
 import { EngineClient } from '../engine/client';
 import { Board2D, type Target, type Effect } from '../board2d/Board2D';
 import type { AnalysisResult, TacticReport } from '../tactics/analyze';
-import { CARD_BY_ID } from '../tactics/cards';
 import { hangingSquares } from '../tactics/see';
 import { Deck, type ActiveCard } from './deck';
+import { staticThemes } from '../tactics/static';
+import { getLang, setLang, cardName, cardHint, describeState, t, type Lang } from './i18n';
 import { OnlineRoom, newRoomCode, type Color, type NetMsg, type NetStatus } from '../net/online';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -212,53 +213,116 @@ function useCard(r: TacticReport): void {
   tick();
 }
 
-const deck = new Deck($('deck'), (c) => { deck.select(c.id); useCard(c.report); });
+const deck = new Deck($('deck'), (c) => {
+  deck.select(c.id);
+  if (c.report) { useCard(c.report); return; }
+  focusEffect(c);
+});
 const soundBtn = $('sound');
-const paintSound = () => { soundBtn.textContent = deck.sound ? 'Som: ligado' : 'Som: desligado'; };
+const paintSound = () => {
+  const en = getLang() === 'en';
+  soundBtn.textContent = deck.sound ? (en ? 'Sound: on' : 'Som: ligado') : (en ? 'Sound: off' : 'Som: desligado');
+};
 soundBtn.onclick = () => { deck.setSound(!deck.sound); paintSound(); };
 paintSound();
+const langEl = $<HTMLSelectElement>('lang');
+langEl.value = getLang();
+langEl.onchange = () => { setLang(langEl.value as Lang); paintSound(); renderCards(); };
+
+function boardMap(fen: string): Map<string, string> {
+  const m = new Map<string, string>();
+  fen.split(' ')[0].split('/').forEach((row, i) => {
+    let f = 0;
+    for (const ch of row) {
+      if (/\d/.test(ch)) f += Number(ch);
+      else { m.set('abcdefgh'[f] + (8 - i), ch); f++; }
+    }
+  });
+  return m;
+}
+
+let allFx: Effect[] = [];
+let focusTimer = 0;
+/** Tocar numa carta de situação destaca só o efeito dela por alguns segundos. */
+function focusEffect(c: ActiveCard): void {
+  if (hintEl.value !== 'beginner') return;
+  window.clearTimeout(focusTimer);
+  board.setEffects([{ id: c.id, side: c.side, key: c.theme.key, targets: c.theme.targets, kind: 'state' }]);
+  focusTimer = window.setTimeout(() => { board.setEffects(allFx); deck.select(null); }, 2600);
+}
 
 function renderCards(): void {
   const mode = hintEl.value;
+  window.clearTimeout(focusTimer);
   cardsEl.innerHTML = '';
+  allFx = [];
   board.setEffects([]);
   deck.select(null);
   // Peça pendurada não é carta: a casa fica avermelhada (some com as dicas desligadas)
   board.setHanging(mode === 'off' || game.status().over ? [] : hangingSquares(game.fen()));
   const off = () => deck.update([]);
   if (game.status().over) { off(); return; }
-  if (mode === 'off') { off(); cardsEl.textContent = 'Dicas desligadas'; return; }
-  const fresh = analysis && analysisFen === game.fen() ? analysis : null;
-  if (!fresh) { off(); cardsEl.textContent = 'Analisando a posição...'; return; }
+  if (mode === 'off') { off(); cardsEl.textContent = t('off'); return; }
   // Só mostra as cartas a quem está jogando (no modo contra o computador, na vez do humano)
-  if (!humanTurn()) { off(); cardsEl.textContent = online() ? 'Vez do amigo' : ''; return; }
-  const reports = [fresh.attack, fresh.defense].filter((r): r is TacticReport => !!r);
+  if (!humanTurn()) { off(); cardsEl.textContent = online() ? (getLang() === 'en' ? "Friend's turn" : 'Vez do amigo') : ''; return; }
+  const fresh = analysis && analysisFen === game.fen() ? analysis : null;
+  const me = game.turn();
   const active: ActiveCard[] = [];
-  for (const r of reports) for (const t of r.themes) active.push({ id: t.id, side: r.side, report: r, theme: t });
+  const states = staticThemes(game.fen());
+  const sideOf = (c: string) => (c === me ? 'attack' : 'defense');
+  const NAMED: string[] = ['removeDefender', 'discoveredAttack', 'discoveredCheck', 'trappedPiece', 'skewer', 'fork', 'pin'];
+  if (fresh) {
+    for (const r of [fresh.attack, fresh.defense]) {
+      if (!r) continue;
+      for (const th of r.themes) {
+        // "Golpe tático" genérico cujo primeiro lance age sobre uma situação do tabuleiro ganha o nome dela
+        if (th.id === 'tactic' && r.line[0]) {
+          const from = r.line[0].slice(0, 2), to = r.line[0].slice(2, 4);
+          const h = states.find((x) => NAMED.includes(x.id) && sideOf(x.color) === r.side && (x.key === from || x.key === to));
+          if (h) { active.push({ id: h.id, side: r.side, report: r, theme: { key: h.key, targets: h.targets }, kind: 'tactic' }); continue; }
+        }
+        active.push({ id: th.id, side: r.side, report: r, theme: th, kind: 'tactic' });
+      }
+    }
+  }
+  // Situações já presentes no tabuleiro (cravadas, baterias, defensores sobrecarregados...)
+  for (const h of states) {
+    const side = sideOf(h.color);
+    if (active.some((a) => a.kind === 'tactic' && a.id === h.id && a.side === side)) continue;
+    active.push({ id: h.id, side, theme: { key: h.key, targets: h.targets }, kind: 'state' });
+  }
   deck.update(active);
-  if (!active.length) { cardsEl.textContent = 'Nenhuma tática agora'; return; }
-  const fx: Effect[] = [];
+  if (!active.length) { cardsEl.textContent = fresh ? t('none') : t('analysing'); return; }
+  const bmap = boardMap(game.fen());
   for (const a of active) {
     const r = a.report;
-    const info = CARD_BY_ID[a.id];
     const el = document.createElement('div');
-    el.className = 'card ' + r.side;
+    el.className = 'card ' + a.side + (a.kind === 'state' ? ' state' : '');
     el.dataset.card = a.id;
-    const title = a.id === 'mate' && r.mateIn ? `Mate em ${r.mateIn}` : info.name;
-    let sub = r.side === 'attack' ? 'Sua tática' : 'Ameaça do adversário';
-    if (mode === 'beginner') {
-      sub += ` · ${lineSan(r.side === 'attack' ? game.fen() : flipTurn(game.fen()), r.line)} · toque para ver`;
-      fx.push({ id: a.id, side: r.side, key: a.theme.key, targets: a.theme.targets });
+    let sub: string;
+    if (r) {
+      sub = a.side === 'attack' ? t('yourTactic') : t('opponentThreat');
+      if (mode === 'beginner') sub += ` · ${lineSan(a.side === 'attack' ? game.fen() : flipTurn(game.fen()), r.line)} · ${t('tapToSee')}`;
+      else sub += ` · ${cardHint(a.id)}`;
     } else {
-      sub += ` · ${info.hint}`;
+      sub = `${a.side === 'attack' ? t('yourChance') : t('watchOut')} · ${mode === 'beginner' ? describeState(a.id, a.theme.key, a.theme.targets, bmap) : cardHint(a.id)}`;
     }
+    if (mode === 'beginner') allFx.push({ id: a.id, side: a.side, key: a.theme.key, targets: a.theme.targets, kind: a.kind });
     el.innerHTML = '<div class="t"></div><div class="s"></div>';
-    (el.querySelector('.t') as HTMLElement).textContent = title;
+    (el.querySelector('.t') as HTMLElement).textContent = cardName(a.id, r?.mateIn);
     (el.querySelector('.s') as HTMLElement).textContent = sub;
-    el.onclick = () => { deck.select(a.id); useCard(r); };
+    el.onclick = () => { deck.select(a.id); if (r) useCard(r); else focusEffect(a); };
     cardsEl.appendChild(el);
   }
-  if (mode === 'beginner') board.setEffects(fx);
+  if (!fresh) {
+    const wait = document.createElement('div');
+    wait.className = 'note';
+    wait.textContent = t('analysing');
+    cardsEl.appendChild(wait);
+  }
+  // Táticas da análise por cima das situações
+  allFx.sort((x, y) => (x.kind === 'tactic' ? 1 : 0) - (y.kind === 'tactic' ? 1 : 0));
+  if (mode === 'beginner') board.setEffects(allFx);
 }
 
 // ------------------------------------------------------------ controles

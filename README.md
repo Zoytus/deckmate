@@ -21,6 +21,8 @@ npm run build
 
 ## Créditos
 
+Arte das cartas (public/cards): criada por Thiago Lima com o Gemini. Desvio, Atração, Promoção e Golpe tático usam a mesma moldura com ícone desenhado no jogo, até ganharem arte própria.
+
 - Peças: conjunto "cburnett" de Colin M.L. Burnett, licença GPLv2+ (https://www.gnu.org/licenses/gpl-2.0.txt), arquivos em `src/board2d/cburnett`.
 - Quebra-cabeças de teste: base de puzzles do lichess (https://database.lichess.org/, CC0).
 - Regras da partida: chess.js (BSD-2-Clause). Conexão online: PeerJS (MIT).

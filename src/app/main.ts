@@ -5,7 +5,7 @@ import { EngineClient } from '../engine/client';
 import { Board2D, type Target, type Effect } from '../board2d/Board2D';
 import type { AnalysisResult, TacticReport } from '../tactics/analyze';
 import { hangingSquares } from '../tactics/see';
-import { Deck, type ActiveCard } from './deck';
+import { Deck, cardFace, type ActiveCard } from './deck';
 import { staticThemes } from '../tactics/static';
 import { getLang, setLang, cardName, cardHint, describeState, t, type Lang } from './i18n';
 import { OnlineRoom, newRoomCode, type Color, type NetMsg, type NetStatus } from '../net/online';
@@ -301,14 +301,15 @@ function renderCards(): void {
     el.dataset.card = a.id;
     let sub: string;
     if (r) {
-      sub = a.side === 'attack' ? t('yourTactic') : t('opponentThreat');
-      if (mode === 'beginner') sub += ` · ${lineSan(a.side === 'attack' ? game.fen() : flipTurn(game.fen()), r.line)} · ${t('tapToSee')}`;
-      else sub += ` · ${cardHint(a.id)}`;
+      sub = mode === 'beginner'
+        ? `${cardHint(a.id)} ${lineSan(a.side === 'attack' ? game.fen() : flipTurn(game.fen()), r.line)} · ${t('tapToSee')}`
+        : cardHint(a.id);
     } else {
-      sub = `${a.side === 'attack' ? t('yourChance') : t('watchOut')} · ${mode === 'beginner' ? describeState(a.id, a.theme.key, a.theme.targets, bmap) : cardHint(a.id)}`;
+      sub = `${a.side === 'attack' ? t('yourChance') : t('watchOut')}: ${mode === 'beginner' ? describeState(a.id, a.theme.key, a.theme.targets, bmap) : cardHint(a.id)}`;
     }
     if (mode === 'beginner') allFx.push({ id: a.id, side: a.side, key: a.theme.key, targets: a.theme.targets, kind: a.kind });
-    el.innerHTML = '<div class="t"></div><div class="s"></div>';
+    el.innerHTML = `<div class="cimg">${cardFace(a.id, r?.mateIn)}</div><div class="txt"><div class="tag"></div><div class="t"></div><div class="s"></div></div>`;
+    (el.querySelector('.tag') as HTMLElement).textContent = a.kind === 'state' ? t('onBoard') : a.side === 'attack' ? t('yourTactic') : t('threat');
     (el.querySelector('.t') as HTMLElement).textContent = cardName(a.id, r?.mateIn);
     (el.querySelector('.s') as HTMLElement).textContent = sub;
     el.onclick = () => { deck.select(a.id); if (r) useCard(r); else focusEffect(a); };

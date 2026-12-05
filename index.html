@@ -40,6 +40,12 @@
       #moves .mv { display: grid; grid-template-columns: 34px 1fr 1fr; padding: 1px 4px; }
       #moves .mv:nth-child(odd) { background: #2b3135; }
       #moves .n { color: var(--muted); }
+      #moves .san { cursor: pointer; padding: 0 4px; border-radius: 4px; justify-self: start; }
+      #moves .san:hover { background: #3a4248; }
+      #moves .san.cur { background: var(--gold); color: #1d1606; font-weight: 700; }
+      .nav { flex-wrap: nowrap; } .nav button { flex: 1; font-size: 16px; padding: 6px 0; }
+      #viewing { display: none; position: absolute; left: 50%; top: 10px; transform: translateX(-50%); z-index: 6; padding: 6px 14px; border-radius: 18px;
+        background: rgba(20, 24, 28, .88); color: #ffd25a; font-weight: 600; font-size: 13px; white-space: nowrap; cursor: pointer; box-shadow: 0 2px 10px rgba(0,0,0,.4); }
       #promo { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(10, 14, 18, .55); z-index: 5; }
       #promo.show { display: flex; }
       #promo .pick { display: flex; gap: 8px; background: var(--panel); padding: 12px; border-radius: 10px; }
@@ -67,6 +73,7 @@
       <div id="deckWrap"><div id="deck" aria-label="Cartas de tática"></div></div>
       <div id="boardWrap">
         <div id="board" aria-label="Tabuleiro"></div>
+        <div id="viewing" role="button" tabindex="0"></div>
         <div id="promo" role="dialog" aria-label="Escolha a promoção">
           <div class="pick">
             <button data-p="q" title="Dama">&#9819;</button>
@@ -100,7 +107,13 @@
         </div>
         <div class="box"><div id="cards"></div></div>
         <div class="box" id="moves"></div>
-        <div class="note">Cartas douradas: sua tática. Vermelhas: ameaça do adversário. Iniciante: o tabuleiro mostra onde está a tática e tocar na carta mostra a linha com fantasmas. Avançado: só as cartas acendem. Casa avermelhada: peça pendurada. Botão direito: clique marca a casa, arraste para desenhar seta (Shift, Alt e Ctrl mudam a cor); clique esquerdo limpa.</div>
+        <div class="box row nav">
+          <button id="navFirst" title="Início (seta para cima)" aria-label="Início">&#9198;</button>
+          <button id="navPrev" title="Lance anterior (seta para a esquerda)" aria-label="Lance anterior">&#9664;</button>
+          <button id="navNext" title="Próximo lance (seta para a direita)" aria-label="Próximo lance">&#9654;</button>
+          <button id="navLast" title="Posição atual (seta para baixo)" aria-label="Posição atual">&#9197;</button>
+        </div>
+        <div class="note">Cartas douradas: sua tática. Vermelhas: ameaça do adversário. Iniciante: o tabuleiro mostra onde está a tática e tocar na carta mostra a linha com fantasmas. Avançado: só as cartas acendem. Casa avermelhada: peça pendurada. Botão direito: clique marca a casa, arraste para desenhar seta (Shift, Alt e Ctrl mudam a cor); clique esquerdo limpa. Setas do teclado, botões abaixo da lista ou clique num lance: rever lances anteriores, só para consulta (tocar no tabuleiro volta ao jogo).</div>
         <div class="note">Peças: conjunto "cburnett" de Colin M.L. Burnett, licença GPLv2+.</div>
       </aside>
     </div>

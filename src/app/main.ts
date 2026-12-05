@@ -44,6 +44,7 @@ const humanTurn = () => {
 const board = new Board2D($('board'), {
   canSelect(sq) {
     if (busy || !humanTurn()) return false;
+    if (viewPly !== null) { goLive(); return false; } // consultando: o primeiro toque volta ao jogo
     return game.legalMoves(sq as Square).length > 0;
   },
   targets(from): Target[] {
@@ -86,6 +87,13 @@ async function playedMove(rec: MoveRecord, animate: boolean, remote = false): Pr
     if (!remote) room.send({ t: 'move', uci: rec.uci, n: game.history().length - 1 });
     if (room.role === 'host') saveHostGame();
   }
+  if (viewPly !== null) {
+    // Chegou lance novo durante a consulta: volta à posição anterior ao lance e anima normalmente
+    viewPly = null;
+    viewEl.style.display = 'none';
+    const h = game.history();
+    board.setPosition(h.length >= 2 ? h[h.length - 2].fenAfter : game.initialFen());
+  }
   busy = true;
   stopGhost();
   cardsEl.textContent = '';
@@ -114,11 +122,52 @@ async function maybeEngine(): Promise<void> {
   if (rec) await playedMove(rec, true);
 }
 
-function kingSquareInCheck(): string | null {
-  if (!game.inCheck()) return null;
-  const c = new Chess(game.fen());
-  for (const row of c.board()) for (const p of row) if (p && p.type === 'k' && p.color === game.turn()) return p.square;
+function kingSquareInCheck(fen = game.fen()): string | null {
+  const c = new Chess(fen);
+  if (!c.inCheck()) return null;
+  for (const row of c.board()) for (const p of row) if (p && p.type === 'k' && p.color === c.turn()) return p.square;
   return null;
+}
+
+// ------------------------------------------------------------ consulta de lances anteriores
+/** Lance em consulta (posição após `viewPly` lances); null = partida ao vivo. */
+let viewPly: number | null = null;
+const viewEl = $('viewing');
+
+function showPly(k: number): void {
+  const hist = game.history();
+  k = Math.max(0, Math.min(k, hist.length));
+  if (k === hist.length) { goLive(); return; }
+  if (busy) return;
+  viewPly = k;
+  stopGhost();
+  window.clearTimeout(focusTimer);
+  deck.select(null);
+  const fen = k === 0 ? game.initialFen() : hist[k - 1].fenAfter;
+  board.setEffects([]);
+  board.setHanging([]);
+  board.setPosition(fen);
+  board.setLastMove(k ? hist[k - 1].from : null, k ? hist[k - 1].to : null);
+  board.setCheck(kingSquareInCheck(fen));
+  markMoves();
+  viewEl.textContent = k === 0
+    ? (getLang() === 'en' ? 'Viewing the start position · back to game' : 'Vendo a posição inicial · voltar ao jogo')
+    : (getLang() === 'en' ? `Viewing move ${Math.ceil(k / 2)}${k % 2 ? '.' : '...'} ${hist[k - 1].san} · back to game` : `Vendo o lance ${Math.ceil(k / 2)}${k % 2 ? '.' : '...'} ${hist[k - 1].san} · voltar ao jogo`);
+  viewEl.style.display = 'block';
+}
+
+function goLive(): void {
+  if (viewPly === null) return;
+  viewPly = null;
+  viewEl.style.display = 'none';
+  board.setPosition(game.fen());
+  refresh();
+}
+
+function markMoves(): void {
+  const cur = viewPly ?? game.history().length;
+  for (const el of movesEl.querySelectorAll<HTMLElement>('[data-ply]')) el.classList.toggle('cur', Number(el.dataset.ply) === cur);
+  movesEl.querySelector('.cur')?.scrollIntoView({ block: 'nearest' });
 }
 
 function refreshStatus(): void {
@@ -133,23 +182,32 @@ function refreshStatus(): void {
 
 function refresh(): void {
   const hist = game.history();
-  const last = hist[hist.length - 1];
-  board.setLastMove(last?.from ?? null, last?.to ?? null);
-  board.setCheck(kingSquareInCheck());
+  if (viewPly !== null && viewPly >= hist.length) { viewPly = null; viewEl.style.display = 'none'; }
+  if (viewPly === null) {
+    const last = hist[hist.length - 1];
+    board.setLastMove(last?.from ?? null, last?.to ?? null);
+    board.setCheck(kingSquareInCheck());
+  }
   refreshStatus();
   movesEl.innerHTML = '';
   for (let i = 0; i < hist.length; i += 2) {
     const row = document.createElement('div');
     row.className = 'mv';
-    row.innerHTML = '<span class="n"></span><span></span><span></span>';
+    row.innerHTML = '<span class="n"></span><span class="san"></span><span class="san"></span>';
     const spans = row.querySelectorAll('span');
     spans[0].textContent = `${i / 2 + 1}.`;
-    spans[1].textContent = hist[i].san;
-    spans[2].textContent = hist[i + 1]?.san ?? '';
+    for (const j of [0, 1]) {
+      const m = hist[i + j];
+      if (!m) continue;
+      spans[1 + j].textContent = m.san;
+      spans[1 + j].dataset.ply = String(i + j + 1);
+      spans[1 + j].onclick = () => showPly(i + j + 1);
+    }
     movesEl.appendChild(row);
   }
   movesEl.scrollTop = movesEl.scrollHeight;
-  renderCards();
+  markMoves();
+  if (viewPly === null) renderCards();
 }
 
 // ------------------------------------------------------------ cartas (versão simples; visual final na etapa 4)
@@ -252,6 +310,7 @@ function focusEffect(c: ActiveCard): void {
 }
 
 function renderCards(): void {
+  if (viewPly !== null) return; // consultando lances antigos: cartas e efeitos ficam para a posição ao vivo
   const mode = hintEl.value;
   window.clearTimeout(focusTimer);
   cardsEl.innerHTML = '';
@@ -328,7 +387,13 @@ function renderCards(): void {
 
 // ------------------------------------------------------------ controles
 
+function resetView(): void {
+  viewPly = null;
+  viewEl.style.display = 'none';
+}
+
 function newGame(): void {
+  resetView();
   game = new Game();
   analysis = null;
   board.setFlipped(online() ? myColor === 'b' : cpuSide() === 'w');
@@ -369,6 +434,7 @@ function sendSync(): void {
 }
 
 function applyMoves(moves: string[]): void {
+  resetView();
   game = new Game();
   for (const u of moves) if (!game.moveUci(u)) break;
   stopGhost();
@@ -510,6 +576,7 @@ $('new').onclick = () => {
 };
 $('undo').onclick = () => {
   if (busy || thinking || online()) return;
+  resetView();
   game.undo();
   if (cpuSide() === game.turn()) game.undo();
   board.setPosition(game.fen());
@@ -525,6 +592,28 @@ oppEl.onchange = () => {
 };
 hintEl.onchange = () => { refresh(); void runAnalysis(); };
 
+// Navegação pelos lances (só consulta): botões, setas do teclado e clique no lance
+const curPly = () => viewPly ?? game.history().length;
+$('navFirst').onclick = () => showPly(0);
+$('navPrev').onclick = () => showPly(curPly() - 1);
+$('navNext').onclick = () => showPly(curPly() + 1);
+$('navLast').onclick = () => goLive();
+viewEl.onclick = () => goLive();
+window.addEventListener('keydown', (e) => {
+  const tag = (e.target as HTMLElement | null)?.tagName;
+  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || e.ctrlKey || e.metaKey || e.altKey) return;
+  const go: Record<string, () => void> = {
+    ArrowLeft: () => showPly(curPly() - 1),
+    ArrowRight: () => showPly(curPly() + 1),
+    ArrowUp: () => showPly(0),
+    Home: () => showPly(0),
+    ArrowDown: () => goLive(),
+    End: () => goLive(),
+  };
+  const f = go[e.key];
+  if (f) { e.preventDefault(); f(); }
+});
+
 // Acesso para testes automatizados
 (window as unknown as Record<string, unknown>).__deckmate = {
   game: () => game,
@@ -533,6 +622,7 @@ hintEl.onchange = () => { refresh(); void runAnalysis(); };
   online: () => ({ role: room?.role ?? null, code: room?.code ?? null, connected: !!room?.connected, myColor, status: netStatus }),
   analysis: () => (analysisFen === game.fen() ? analysis : null),
   loadFen: (fen: string) => {
+    resetView();
     game = new Game(fen);
     board.setPosition(game.fen());
     board.clearSelection();

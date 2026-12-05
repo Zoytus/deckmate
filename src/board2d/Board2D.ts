@@ -68,6 +68,8 @@ function addStyles(): void {
   .b2 .hl-last { background: rgba(255, 214, 90, .42); }
   .b2 .hl-sel { background: rgba(255, 214, 90, .62); }
   .b2 .hl-hover { box-shadow: inset 0 0 0 4px rgba(255,255,255,.75); }
+  .b2 .hl-hang { background: radial-gradient(circle, rgba(230,45,40,.55) 0%, rgba(230,45,40,.38) 55%, rgba(230,45,40,.18) 100%); box-shadow: inset 0 0 0 3px rgba(210,40,35,.55); }
+  .b2 .mark { opacity: .8; }
   .b2 .hl-check { background: radial-gradient(circle, rgba(255,40,40,.95) 0%, rgba(255,60,60,.55) 40%, rgba(255,60,60,0) 72%); }
   .b2 .dot::after { content: ''; position: absolute; left: 36%; top: 36%; width: 28%; height: 28%; border-radius: 50%; background: rgba(20, 32, 42, .26); }
   .b2 .ring::after { content: ''; position: absolute; inset: 3%; border-radius: 50%; border: 0.55vmin solid rgba(20, 32, 42, .26); }
@@ -105,6 +107,13 @@ export class Board2D {
   private hoverSq: string | null = null;
   private effects: Effect[] = [];
   private animating = 0;
+  private hanging: string[] = [];
+  // Anotações com o botão direito: casas marcadas e setas (chave "e2e4"), cada uma com sua cor
+  private marks = new Map<string, string>();
+  private arrows = new Map<string, string>();
+  private rdrag: { from: string; color: string; to: string | null } | null = null;
+  private markLayer!: HTMLDivElement;
+  private arrowLayer!: SVGSVGElement;
 
   constructor(container: HTMLElement, private handlers: BoardHandlers) {
     addStyles();
@@ -127,7 +136,9 @@ export class Board2D {
     this.pcLayer = layer();
     this.dotLayer = layer();
     this.fxOver = svgLayer();
-    this.root.append(this.canvas, this.hlLayer, this.fxUnder, this.pcLayer, this.dotLayer, this.fxOver);
+    this.markLayer = layer();
+    this.arrowLayer = svgLayer();
+    this.root.append(this.canvas, this.hlLayer, this.markLayer, this.fxUnder, this.pcLayer, this.dotLayer, this.fxOver, this.arrowLayer);
     container.appendChild(this.root);
 
     this.root.addEventListener('pointerdown', (e) => this.onDown(e));
@@ -179,6 +190,7 @@ export class Board2D {
     for (const [sq, el] of this.pieces) this.place(el, sq);
     this.refreshOverlay();
     this.drawEffects();
+    this.drawAnnotations();
   }
 
   isFlipped(): boolean {
@@ -304,6 +316,94 @@ export class Board2D {
     this.refreshOverlay();
   }
 
+  /** Peças penduradas: a casa fica avermelhada (não é carta). */
+  setHanging(squares: string[]): void {
+    this.hanging = squares;
+    this.refreshOverlay();
+  }
+
+  getHanging(): string[] {
+    return this.hanging;
+  }
+
+  // ------------------------------------------------------------ anotações (botão direito)
+
+  /** Cores: padrão laranja; Shift verde; Alt azul; Ctrl amarelo. */
+  private annColor(e: { shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean }, kind: 'mark' | 'arrow'): string {
+    if (e.shiftKey) return kind === 'mark' ? 'rgb(172,206,89)' : 'rgb(159,207,63)';
+    if (e.altKey) return kind === 'mark' ? 'rgb(82,176,220)' : 'rgb(72,193,249)';
+    if (e.ctrlKey || e.metaKey) return kind === 'mark' ? 'rgb(255,213,64)' : 'rgb(255,200,40)';
+    return kind === 'mark' ? 'rgb(235,97,80)' : 'rgb(255,170,0)';
+  }
+
+  clearAnnotations(): void {
+    if (!this.marks.size && !this.arrows.size && !this.rdrag) return;
+    this.marks.clear();
+    this.arrows.clear();
+    this.rdrag = null;
+    this.drawAnnotations();
+  }
+
+  annotations(): { marks: string[]; arrows: string[] } {
+    return { marks: [...this.marks.keys()], arrows: [...this.arrows.keys()] };
+  }
+
+  private drawAnnotations(): void {
+    this.markLayer.innerHTML = '';
+    for (const [sq, color] of this.marks) {
+      const d = document.createElement('div');
+      d.className = 'sqx mark';
+      d.dataset.sq = sq;
+      d.style.background = color;
+      this.place(d, sq);
+      this.markLayer.appendChild(d);
+    }
+    this.arrowLayer.innerHTML = '';
+    for (const [k, color] of this.arrows) this.drawArrow(k.slice(0, 2), k.slice(2, 4), color, 0.8);
+    if (this.rdrag?.to && this.rdrag.to !== this.rdrag.from) this.drawArrow(this.rdrag.from, this.rdrag.to, this.rdrag.color, 0.65);
+  }
+
+  /** Seta grossa com ponta triangular; lance de cavalo vira seta em L. */
+  private drawArrow(from: string, to: string, color: string, opacity: number): void {
+    const [x1, y1] = this.center(from);
+    const [x2, y2] = this.center(to);
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const knight = (Math.abs(dx) === 100 && Math.abs(dy) === 200) || (Math.abs(dx) === 200 && Math.abs(dy) === 100);
+    const pts: Array<[number, number]> = [[x1, y1]];
+    if (knight) pts.push(Math.abs(dx) > Math.abs(dy) ? [x2, y1] : [x1, y2]);
+    pts.push([x2, y2]);
+    // Último segmento: a ponta termina perto do centro da casa de destino
+    const [px, py] = pts[pts.length - 2];
+    const len = Math.hypot(x2 - px, y2 - py);
+    const ux = (x2 - px) / len;
+    const uy = (y2 - py) / len;
+    const SHAFT = 18;
+    const HEAD_W = 46;
+    const HEAD_L = 38;
+    const tipX = x2 - ux * 8;
+    const tipY = y2 - uy * 8;
+    const baseX = tipX - ux * HEAD_L;
+    const baseY = tipY - uy * HEAD_L;
+    const g = this.el('g', { opacity }, this.arrowLayer as unknown as SVGElement);
+    const shaft = [...pts.slice(0, -1), [baseX + ux * 1, baseY + uy * 1]] as Array<[number, number]>;
+    // Começa um pouco depois do centro da casa de origem, como no chess.com
+    const [sx0, sy0] = shaft[0];
+    const [sx1, sy1] = shaft[1];
+    const sl = Math.hypot(sx1 - sx0, sy1 - sy0) || 1;
+    shaft[0] = [sx0 + ((sx1 - sx0) / sl) * 22, sy0 + ((sy1 - sy0) / sl) * 22];
+    this.el('polyline', {
+      points: shaft.map((p) => p.join(',')).join(' '), fill: 'none', stroke: color,
+      'stroke-width': SHAFT, 'stroke-linejoin': 'miter', 'stroke-linecap': 'butt',
+    }, g);
+    const nx = -uy;
+    const ny = ux;
+    this.el('polygon', {
+      points: `${tipX},${tipY} ${baseX + nx * HEAD_W / 2},${baseY + ny * HEAD_W / 2} ${baseX - nx * HEAD_W / 2},${baseY - ny * HEAD_W / 2}`,
+      fill: color,
+    }, g);
+  }
+
   private square(cls: string, sq: string, layer: HTMLElement): void {
     const d = document.createElement('div');
     d.className = 'sqx ' + cls;
@@ -316,6 +416,7 @@ export class Board2D {
     this.hlLayer.innerHTML = '';
     this.dotLayer.innerHTML = '';
     if (this.lastMove) for (const sq of this.lastMove) this.square('hl-last', sq, this.hlLayer);
+    for (const sq of this.hanging) this.square('hl-hang', sq, this.hlLayer);
     if (this.checkSq) this.square('hl-check', this.checkSq, this.hlLayer);
     if (this.selected) {
       this.square('hl-sel', this.selected, this.hlLayer);
@@ -424,7 +525,9 @@ export class Board2D {
         for (const t of f.targets) this.ring(t, color);
         this.glow(f.key, color);
         break;
-      case 'hangingPiece':
+      case 'trappedPiece':
+        // Peça sem fuga: anel no alvo e feixe de quem o ataca
+        for (const t of f.targets) this.beam(t, f.key, color);
         this.glow(f.key, color);
         this.ring(f.key, color);
         this.badge(f.key, color, '!');
@@ -449,9 +552,16 @@ export class Board2D {
   // ------------------------------------------------------------ entrada
 
   private onDown(e: PointerEvent): void {
-    if (e.button !== 0) return;
     const sq = this.sqAt(e.clientX, e.clientY);
     if (!sq) return;
+    if (e.button === 2) {
+      // Botão direito: começa uma marcação (clique) ou seta (arrasto)
+      this.rdrag = { from: sq, color: this.annColor(e, 'arrow'), to: sq };
+      try { this.root.setPointerCapture(e.pointerId); } catch { /* ponteiro sintético */ }
+      return;
+    }
+    if (e.button !== 0) return;
+    this.clearAnnotations();
     if (this.selected && sq !== this.selected && this.handlers.targets(this.selected).some((t) => t.to === sq)) {
       const from = this.selected;
       this.selected = null;
@@ -473,6 +583,11 @@ export class Board2D {
   }
 
   private onMove(e: PointerEvent): void {
+    if (this.rdrag) {
+      const to = this.sqAt(e.clientX, e.clientY);
+      if (to !== this.rdrag.to) { this.rdrag.to = to; this.drawAnnotations(); }
+      return;
+    }
     const d = this.drag;
     if (!d) return;
     if (!d.active) {
@@ -491,6 +606,21 @@ export class Board2D {
   }
 
   private onUp(e: PointerEvent): void {
+    if (this.rdrag) {
+      const r = this.rdrag;
+      this.rdrag = null;
+      const to = this.sqAt(e.clientX, e.clientY);
+      if (to && to === r.from) {
+        // Clique: marca/desmarca a casa (mesma cor desmarca, outra cor troca)
+        const c = this.annColor(e, 'mark');
+        if (this.marks.get(to) === c) this.marks.delete(to); else this.marks.set(to, c);
+      } else if (to) {
+        const k = r.from + to;
+        if (this.arrows.get(k) === r.color) this.arrows.delete(k); else this.arrows.set(k, r.color);
+      }
+      this.drawAnnotations();
+      return;
+    }
     const d = this.drag;
     this.drag = null;
     this.hoverSq = null;
@@ -512,6 +642,7 @@ export class Board2D {
   }
 
   private cancelDrag(): void {
+    if (this.rdrag) { this.rdrag = null; this.drawAnnotations(); }
     if (!this.drag) return;
     this.drag.el.classList.remove('drag');
     this.place(this.drag.el, this.drag.from);

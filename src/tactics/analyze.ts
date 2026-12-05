@@ -17,6 +17,7 @@ import {
 import { Searcher } from '../engine/search';
 import { PIECE_VALUE } from '../engine/eval';
 import { CARDS, type TacticId } from './cards';
+import { isWinningCapture, seeMove } from './see';
 
 export const GAIN_THRESHOLD = 150;
 export const MAX_MATE_MOVES = 3;
@@ -241,6 +242,33 @@ const pin: Detector = (steps, pov) => {
     if (!p || !isInBadSpot(b, x)) continue;
     return { id: 'pin', ply: j - 2, key: sqName(x), targets: [sqName(p.pinner), sqName(p.behind)] };
   }
+  // Cravada no rei depois de um lance nosso (padrões do lichess):
+  // a peça cravada não pode capturar o que ataca, ou não pode fugir de quem a ataca
+  for (const i of solverPlies(steps)) {
+    const b = steps[i].after;
+    if (b.inCheck() && steps[i].after.checkers().length > 1) continue;
+    for (let sq = 0; sq < 128; sq++) {
+      if (sq & 0x88) { sq += 7; continue; }
+      const piece = b.board[sq];
+      if (!piece || pieceColor(piece) === pov || pieceType(piece) === KING) continue;
+      const p = pinOf(b, sq, pov);
+      if (!p || pieceType(b.board[p.behind]) !== KING) continue;
+      const lineSq = new Set([...between(p.pinner, p.behind), p.pinner]);
+      const hit: ThemeHit = { id: 'pin', ply: i, key: sqName(sq), targets: [sqName(p.pinner), sqName(p.behind)] };
+      // Impede o ataque: ataca uma peça nossa fora da linha da cravada que valeria capturar
+      for (const a of b.attacksFrom(sq)) {
+        const t = b.board[a];
+        if (t && pieceColor(t) === pov && !lineSq.has(a) && pieceType(t) !== KING &&
+          (isHanging(b, a) || VAL[pieceType(t)] > VAL[pieceType(piece)])) return hit;
+      }
+      // Impede a fuga: atacada na linha da cravada por peça de menor valor, ou sem defesa e capturada depois
+      for (const att of b.attackersOf(sq, pov)) {
+        if (!lineSq.has(att)) continue;
+        if (VAL[pieceType(piece)] > VAL[pieceType(b.board[att])]) return hit;
+        if (isHanging(b, sq) && steps.some((s, j) => j > i && j % 2 === 0 && s.to === sq && s.captured)) return hit;
+      }
+    }
+  }
   return null;
 };
 
@@ -293,11 +321,33 @@ const doubleCheck: Detector = (steps) => {
   return null;
 };
 
-const hangingPiece: Detector = (steps) => {
-  const st = steps[0];
-  if (!st || !st.captured || st.captured === PAWN) return null;
-  if (isHanging(st.before, st.to) || VAL[st.captured] > VAL[st.piece]) {
-    return { id: 'hangingPiece', ply: 0, key: sqName(st.to), targets: [sqName(st.to)] };
+/** Peça presa: um lance ataca uma peça que não tem casa segura para fugir, e ela cai depois. */
+const trappedPiece: Detector = (steps, pov) => {
+  for (const i of solverPlies(steps)) {
+    if (i > 2) break;
+    const st = steps[i];
+    // Com xeque a peça "não foge" por causa do xeque: isso é garfo/xeque, não peça presa
+    if (st.captured || st.checkAfter) continue;
+    const b = st.after;
+    for (const sq of b.attacksFrom(st.to)) {
+      const p = b.board[sq];
+      if (!p || pieceColor(p) === pov || pieceType(p) === PAWN || pieceType(p) === KING) continue;
+      if (isInBadSpot(st.before, sq) || !isInBadSpot(b, sq)) continue;
+      const t = new Position(b.fen());
+      let escape = false;
+      for (const m of t.legalMoves()) {
+        if (moveFrom(m) !== sq) continue;
+        const cap = t.board[moveTo(m)];
+        if (cap && VAL[pieceType(cap)] >= VAL[pieceType(p)]) { escape = true; break; }
+        t.make(m);
+        const bad = isInBadSpot(t, moveTo(m));
+        t.unmake();
+        if (!bad) { escape = true; break; }
+      }
+      if (escape) continue;
+      const won = steps.some((s, j) => j > i && j % 2 === 0 && s.captured === pieceType(p));
+      if (won) return { id: 'trappedPiece', ply: i, key: sqName(sq), targets: [sqName(st.to)] };
+    }
   }
   return null;
 };
@@ -326,6 +376,8 @@ const deflection: Detector = (steps) => {
     if (j < 2) continue;
     const st = steps[j];
     if (!st.captured && !(st.flags & F_PROMO)) continue;
+    // O alvo do desvio precisa valer: uma peça (não só um peão), promoção ou mate
+    if (!(st.flags & F_PROMO) && !st.mateAfter && VAL[st.captured] < 3) continue;
     const m0 = steps[j - 2];
     const r1 = steps[j - 1];
     if (!(m0.flags & F_CAPTURE) && !m0.checkAfter) continue;
@@ -389,7 +441,7 @@ const promotion: Detector = (steps) => {
 const DETECTORS: Array<[TacticId, Detector]> = [
   ['backRankMate', backRankMate], ['fork', fork], ['pin', pin], ['skewer', skewer],
   ['discoveredAttack', discoveredAttack], ['discoveredCheck', discoveredCheck], ['doubleCheck', doubleCheck],
-  ['hangingPiece', hangingPiece], ['removeDefender', removeDefender], ['deflection', deflection],
+  ['trappedPiece', trappedPiece], ['removeDefender', removeDefender], ['deflection', deflection],
   ['attraction', attraction], ['promotion', promotion],
 ];
 
@@ -440,7 +492,7 @@ interface LineGain {
  * Reproduz a PV, resolve capturas pendentes no fim e mede o ganho de material de `pov`.
  * Retorna null se o ganho não chega ao limiar ou só se concretiza tarde demais na linha.
  */
-function measureLine(
+export function measureLine(
   pos: Position, pv: number[], threshold: number, recapture: { sq: number; value: number } | null,
   maxCut = MAX_CUT_PLY,
 ): LineGain | null {
@@ -473,9 +525,25 @@ function measureLine(
   const final = mats[mats.length - 1];
   if (final < need) return null;
 
-  // Primeiro ponto a partir do qual o ganho se mantém até o fim
-  let cut = mats.length - 1;
-  while (cut > 0 && mats[cut - 1] >= need) cut--;
+  // Primeiro ponto a partir do qual o material fica >= nível até o fim. Uma troca no meio
+  // (o adversário captura e eu recapturo no lance seguinte) não interrompe o ganho.
+  const holdFrom = (level: number): number => {
+    let c = mats.length - 1;
+    while (c > 0) {
+      const k = c - 1;
+      // Troca: o adversário captura (meio-lance ímpar) e eu recapturo na mesma casa logo em seguida
+      const exchange = k % 2 === 1 && k > 0 && k + 1 < mats.length && mats[k + 1] >= level && mats[k - 1] >= level &&
+        !!(moveFlags(line[k]) & F_CAPTURE) && moveTo(line[k + 1]) === moveTo(line[k]);
+      const ok = mats[k] >= level || exchange;
+      if (!ok) break;
+      c--;
+    }
+    return c;
+  };
+  // A linha mostrada vai até o ganho quase completo (para o padrão aparecer: no garfo, até pegar a dama);
+  // se isso for fundo demais, basta o ganho mínimo
+  let cut = holdFrom(Math.max(need, final - 100));
+  if (cut > maxCut) cut = holdFrom(need);
   if (cut > maxCut) return null; // ganho só aparece fundo demais: instável e fora do escopo v1
   let shown = cut + 1;
   // Inclui a recaptura imediata do adversário, se houver, para o fantasma não enganar
@@ -483,10 +551,11 @@ function measureLine(
   return { line, shown, gain: final - base };
 }
 
-function findTactic(
+export function findTactic(
   pos: Position, opts: Required<AnalyzeOptions>, recapture: { sq: number; value: number } | null,
+  rootMoves?: number[],
 ): Found | null {
-  const r = new Searcher().search(pos, { depth: opts.maxDepth, maxNodes: opts.maxNodes });
+  const r = new Searcher().search(pos, { depth: opts.maxDepth, maxNodes: opts.maxNodes, rootMoves });
   if (!r.bestMove) return null;
   if (r.mateIn !== null && r.mateIn < 0) return null; // levando mate: ganho de material é ilusório
 
@@ -503,7 +572,8 @@ function findTactic(
   });
   if (v.mateIn !== null && v.mateIn < 0) return null;
   if (!(v.mateIn !== null && v.mateIn > 0)) {
-    const vg = measureLine(pos, v.pv, opts.threshold, recapture);
+    // Só confirma que o ganho se mantém; com o ganho garantido a busca pode adiar a captura
+    const vg = measureLine(pos, v.pv, opts.threshold, recapture, Infinity);
     if (!vg) return null;
   }
   return { line: g.line, shown: g.shown, gain: g.gain, mateIn: null, depth: r.depth, nodes: r.nodes + v.nodes };
@@ -522,6 +592,40 @@ function report(pos: Position, f: Found, side: 'attack' | 'defense'): TacticRepo
     depth: f.depth,
     nodes: f.nodes,
   };
+}
+
+/** Temas que, sozinhos, não fazem carta: a linha é só pegar material solto. */
+const isPlainGrab = (pos: Position, f: Found, r: TacticReport): boolean =>
+  f.mateIn === null &&
+  r.themes.every((t) => t.id === 'tactic') &&
+  !!(moveFlags(f.line[0]) & F_CAPTURE) &&
+  isWinningCapture(pos, f.line[0]);
+
+/**
+ * Melhor tática real para quem joga. Pegar uma peça solta não é tática (a peça fica marcada
+ * em vermelho no tabuleiro); nesse caso procura de novo, só entre os outros lances.
+ */
+function findReport(
+  pos: Position, opts: Required<AnalyzeOptions>, recapture: { sq: number; value: number } | null,
+  side: 'attack' | 'defense',
+): TacticReport | null {
+  const f = findTactic(pos, opts, recapture);
+  if (!f) return null;
+  const r = report(pos, f, side);
+  if (!isPlainGrab(pos, f, r)) return r;
+  let grab = 0;
+  const roots: number[] = [];
+  for (const m of pos.legalMoves()) {
+    const g = moveFlags(m) & F_CAPTURE ? seeMove(pos, m) : 0;
+    if (g >= 100) grab = Math.max(grab, g); else roots.push(m);
+  }
+  if (!roots.length) return null;
+  const f2 = findTactic(pos, opts, recapture, roots);
+  if (!f2) return null;
+  const r2 = report(pos, f2, side);
+  // A peça solta continua lá: só vale um padrão reconhecido que ganhe ao menos o que a captura simples ganharia
+  if (f2.mateIn === null && (r2.themes.every((t) => t.id === 'tactic') || f2.gain < grab)) return null;
+  return r2;
 }
 
 /**
@@ -562,14 +666,12 @@ export function analyze(startFen: string, moves: string[], options: AnalyzeOptio
     ? { sq: moveTo(last.move), value: PIECE_VALUE[pieceType(last.captured)] }
     : null;
 
-  const a = findTactic(pos, opts, recapture);
-  const attack = a ? report(pos, a, 'attack') : null;
+  const attack = findReport(pos, opts, recapture, 'attack');
 
   let defense: TacticReport | null = null;
   if (!pos.inCheck()) {
     pos.makeNull();
-    const d = findTactic(pos, opts, null);
-    if (d) defense = report(pos, d, 'defense');
+    defense = findReport(pos, opts, null, 'defense');
     pos.unmakeNull();
   }
   return { attack, defense };

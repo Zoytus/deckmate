@@ -4,6 +4,10 @@ Xadrez no navegador com cartas de táticas: quando existe uma tática real no pr
 
 Jogar: https://zoytus.github.io/deckmate/
 
+Peça pendurada não é carta: a casa dela fica avermelhada. Botão direito marca casas e desenha setas (Shift, Alt e Ctrl mudam a cor).
+
+Validação das táticas com quebra-cabeças reais do lichess (base pública CC0): `PUZZLES=1 npx vitest run tests/puzzles.test.ts`.
+
 Modos: contra o computador, dois jogadores no mesmo aparelho, e online com um amigo por link (conexão direta entre navegadores via PeerJS/WebRTC).
 
 ## Desenvolvimento
@@ -18,4 +22,5 @@ npm run build
 ## Créditos
 
 - Peças: conjunto "cburnett" de Colin M.L. Burnett, licença GPLv2+ (https://www.gnu.org/licenses/gpl-2.0.txt), arquivos em `src/board2d/cburnett`.
+- Quebra-cabeças de teste: base de puzzles do lichess (https://database.lichess.org/, CC0).
 - Regras da partida: chess.js (BSD-2-Clause). Conexão online: PeerJS (MIT).

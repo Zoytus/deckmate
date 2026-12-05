@@ -8,7 +8,7 @@ export type TacticId =
   | 'discoveredAttack'
   | 'discoveredCheck'
   | 'doubleCheck'
-  | 'hangingPiece'
+  | 'trappedPiece'
   | 'removeDefender'
   | 'deflection'
   | 'attraction'
@@ -32,7 +32,7 @@ export const CARDS: CardInfo[] = [
   { id: 'discoveredAttack', name: 'Ataque descoberto', en: 'Discovered Attack', hint: 'Uma peça sai da frente e revela o ataque de outra.' },
   { id: 'discoveredCheck', name: 'Xeque descoberto', en: 'Discovered Check', hint: 'Uma peça sai da frente e revela xeque.' },
   { id: 'doubleCheck', name: 'Xeque duplo', en: 'Double Check', hint: 'Duas peças dão xeque ao mesmo tempo: só o rei pode se mover.' },
-  { id: 'hangingPiece', name: 'Peça pendurada', en: 'Hanging Piece', hint: 'Uma peça está sem defesa suficiente e pode ser capturada.' },
+  { id: 'trappedPiece', name: 'Peça presa', en: 'Trapped Piece', hint: 'Ataque uma peça que não tem para onde fugir.' },
   { id: 'removeDefender', name: 'Remover o defensor', en: 'Remove the Defender', hint: 'Capture o defensor e a peça defendida cai.' },
   { id: 'deflection', name: 'Desvio', en: 'Deflection', hint: 'Force um defensor a sair do posto que protegia.' },
   { id: 'attraction', name: 'Atração', en: 'Decoy', hint: 'Atraia uma peça para uma casa onde ela vira alvo.' },

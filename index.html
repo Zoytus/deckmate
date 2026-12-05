@@ -10,7 +10,8 @@
       * { box-sizing: border-box; }
       html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.4 "Segoe UI", system-ui, sans-serif; }
       #app { display: flex; gap: 16px; padding: 12px; height: 100%; justify-content: center; align-items: flex-start; }
-      #boardWrap { position: relative; width: min(calc(100vh - 24px), calc(100vw - 380px)); aspect-ratio: 1; flex: none; }
+      #boardWrap { position: relative; width: min(calc(100vh - 24px), calc(100vw - 600px)); aspect-ratio: 1; flex: none; }
+      #deckWrap { width: 200px; flex: none; height: min(calc(100vh - 24px), calc(100vw - 600px)); }
       #board { position: absolute; inset: 0; border-radius: 6px; overflow: hidden; }
       aside { width: 340px; max-height: calc(100vh - 24px); display: flex; flex-direction: column; gap: 10px; }
       .box { background: var(--panel); border-radius: 8px; padding: 10px 12px; }
@@ -40,6 +41,8 @@
       @media (max-width: 820px) {
         #app { flex-direction: column; align-items: center; padding: 6px; gap: 8px; height: auto; }
         #boardWrap { width: min(100vw - 12px, 100vh - 230px); min-width: 280px; }
+        #deckWrap { order: 2; width: min(100vw - 12px, 560px); height: auto; }
+        aside { order: 3; }
         aside { width: min(100vw - 12px, 560px); max-height: none; }
         #moves { max-height: 140px; }
       }
@@ -47,6 +50,7 @@
   </head>
   <body>
     <div id="app">
+      <div id="deckWrap"><div id="deck" aria-label="Cartas de tática"></div></div>
       <div id="boardWrap">
         <div id="board" aria-label="Tabuleiro"></div>
         <div id="promo" role="dialog" aria-label="Escolha a promoção">
@@ -68,6 +72,7 @@
           <button id="undo">Desfazer</button>
           <button id="flip">Girar</button>
           <button id="resign">Desistir</button>
+          <button id="sound">Som: ligado</button>
         </div>
         <div class="box row">
           <label>Adversário <select id="opp"><option value="cpu-b" selected>Computador (você de brancas)</option><option value="cpu-w">Computador (você de pretas)</option><option value="human">Dois jogadores (mesmo aparelho)</option><option value="online">Online (amigo por link)</option></select></label>
@@ -80,7 +85,7 @@
         </div>
         <div class="box"><div id="cards"></div></div>
         <div class="box" id="moves"></div>
-        <div class="note">Modo Iniciante: efeitos no tabuleiro mostram onde está a tática; toque na carta para ver a linha com fantasmas. Avançado: só as cartas.</div>
+        <div class="note">Cartas douradas: sua tática. Vermelhas: ameaça do adversário. Iniciante: o tabuleiro mostra onde está a tática e tocar na carta mostra a linha com fantasmas. Avançado: só as cartas acendem. Casa avermelhada: peça pendurada. Botão direito: clique marca a casa, arraste para desenhar seta (Shift, Alt e Ctrl mudam a cor); clique esquerdo limpa.</div>
         <div class="note">Peças: conjunto "cburnett" de Colin M.L. Burnett, licença GPLv2+.</div>
       </aside>
     </div>

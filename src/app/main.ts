@@ -5,6 +5,8 @@ import { EngineClient } from '../engine/client';
 import { Board2D, type Target, type Effect } from '../board2d/Board2D';
 import type { AnalysisResult, TacticReport } from '../tactics/analyze';
 import { CARD_BY_ID } from '../tactics/cards';
+import { hangingSquares } from '../tactics/see';
+import { Deck, type ActiveCard } from './deck';
 import { OnlineRoom, newRoomCode, type Color, type NetMsg, type NetStatus } from '../net/online';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -210,39 +212,51 @@ function useCard(r: TacticReport): void {
   tick();
 }
 
+const deck = new Deck($('deck'), (c) => { deck.select(c.id); useCard(c.report); });
+const soundBtn = $('sound');
+const paintSound = () => { soundBtn.textContent = deck.sound ? 'Som: ligado' : 'Som: desligado'; };
+soundBtn.onclick = () => { deck.setSound(!deck.sound); paintSound(); };
+paintSound();
+
 function renderCards(): void {
   const mode = hintEl.value;
   cardsEl.innerHTML = '';
   board.setEffects([]);
-  if (game.status().over) return;
-  if (mode === 'off') { cardsEl.textContent = 'Dicas desligadas'; return; }
+  deck.select(null);
+  // Peça pendurada não é carta: a casa fica avermelhada (some com as dicas desligadas)
+  board.setHanging(mode === 'off' || game.status().over ? [] : hangingSquares(game.fen()));
+  const off = () => deck.update([]);
+  if (game.status().over) { off(); return; }
+  if (mode === 'off') { off(); cardsEl.textContent = 'Dicas desligadas'; return; }
   const fresh = analysis && analysisFen === game.fen() ? analysis : null;
-  if (!fresh) { cardsEl.textContent = 'Analisando a posição...'; return; }
+  if (!fresh) { off(); cardsEl.textContent = 'Analisando a posição...'; return; }
   // Só mostra as cartas a quem está jogando (no modo contra o computador, na vez do humano)
-  if (!humanTurn()) { cardsEl.textContent = ''; return; }
+  if (!humanTurn()) { off(); cardsEl.textContent = online() ? 'Vez do amigo' : ''; return; }
   const reports = [fresh.attack, fresh.defense].filter((r): r is TacticReport => !!r);
-  if (!reports.length) { cardsEl.textContent = 'Nenhuma tática agora'; return; }
+  const active: ActiveCard[] = [];
+  for (const r of reports) for (const t of r.themes) active.push({ id: t.id, side: r.side, report: r, theme: t });
+  deck.update(active);
+  if (!active.length) { cardsEl.textContent = 'Nenhuma tática agora'; return; }
   const fx: Effect[] = [];
-  for (const r of reports) {
-    for (const t of r.themes) {
-      const info = CARD_BY_ID[t.id];
-      const el = document.createElement('div');
-      el.className = 'card ' + r.side;
-      el.dataset.card = t.id;
-      const title = t.id === 'mate' && r.mateIn ? `Mate em ${r.mateIn}` : info.name;
-      let sub = `${r.side === 'attack' ? 'Sua tática' : 'Ameaça do adversário'} · ${info.en}`;
-      if (mode === 'beginner') {
-        sub += ` · ${lineSan(r.side === 'attack' ? game.fen() : flipTurn(game.fen()), r.line)} · toque para ver`;
-        fx.push({ id: t.id, side: r.side, key: t.key, targets: t.targets });
-      } else {
-        sub += ` · ${info.hint}`;
-      }
-      el.innerHTML = '<div class="t"></div><div class="s"></div>';
-      (el.querySelector('.t') as HTMLElement).textContent = title;
-      (el.querySelector('.s') as HTMLElement).textContent = sub;
-      el.onclick = () => useCard(r);
-      cardsEl.appendChild(el);
+  for (const a of active) {
+    const r = a.report;
+    const info = CARD_BY_ID[a.id];
+    const el = document.createElement('div');
+    el.className = 'card ' + r.side;
+    el.dataset.card = a.id;
+    const title = a.id === 'mate' && r.mateIn ? `Mate em ${r.mateIn}` : info.name;
+    let sub = r.side === 'attack' ? 'Sua tática' : 'Ameaça do adversário';
+    if (mode === 'beginner') {
+      sub += ` · ${lineSan(r.side === 'attack' ? game.fen() : flipTurn(game.fen()), r.line)} · toque para ver`;
+      fx.push({ id: a.id, side: r.side, key: a.theme.key, targets: a.theme.targets });
+    } else {
+      sub += ` · ${info.hint}`;
     }
+    el.innerHTML = '<div class="t"></div><div class="s"></div>';
+    (el.querySelector('.t') as HTMLElement).textContent = title;
+    (el.querySelector('.s') as HTMLElement).textContent = sub;
+    el.onclick = () => { deck.select(a.id); useCard(r); };
+    cardsEl.appendChild(el);
   }
   if (mode === 'beginner') board.setEffects(fx);
 }

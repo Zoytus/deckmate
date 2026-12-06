@@ -26,6 +26,7 @@
       .card { display: grid; grid-template-columns: 96px 1fr; gap: 12px; align-items: center; border-radius: 10px; padding: 8px; color: var(--text); cursor: pointer;
         background: linear-gradient(135deg, #2c2a24, #1f2226); transition: transform .2s; animation: cardIn .45s cubic-bezier(.2,.9,.3,1.25) both; }
       .card:hover { transform: translateY(-2px); }
+      .card.sel { outline: 2px solid #fff; outline-offset: -2px; background: linear-gradient(135deg, #3a3628, #262a2f); }
       .card .cimg { border-radius: 8px; }
       .card.attack .cimg { box-shadow: 0 0 0 2px #ffd25a, 0 0 18px 2px rgba(255,190,50,.6); }
       .card.defense .cimg { box-shadow: 0 0 0 2px #ff5a4e, 0 0 18px 2px rgba(255,70,60,.6); }
@@ -126,7 +127,7 @@
           <button id="navNext" title="Próximo lance (seta para a direita)" aria-label="Próximo lance">&#9654;</button>
           <button id="navLast" title="Posição atual (seta para baixo)" aria-label="Posição atual">&#9197;</button>
         </div>
-        <div class="note">Cartas douradas: sua tática. Vermelhas: ameaça do adversário (só com "Cartas de defesa permitidas"; o padrão mostra só os ataques de cada jogador). Iniciante: o tabuleiro mostra onde está a tática e tocar na carta mostra a linha com fantasmas. Avançado: só as cartas acendem. Casa avermelhada: peça pendurada. Botão direito: clique marca a casa, arraste para desenhar seta (Shift, Alt e Ctrl mudam a cor); clique esquerdo limpa. Setas do teclado, botões abaixo da lista ou clique num lance: rever lances anteriores, só para consulta (tocar no tabuleiro volta ao jogo). Premove: na vez do adversário, marque o seu próximo lance (casas vermelhas); ele sai sozinho se for legal. Botão direito ou um clique cancela.</div>
+        <div class="note">Cartas douradas: sua tática. Vermelhas: ameaça do adversário (só com "Cartas de defesa permitidas"; o padrão mostra só os ataques de cada jogador). Iniciante: toque numa carta para ver no tabuleiro só aquela tática, com a linha em peças fantasmas; toque de novo para esconder. Avançado: só as cartas acendem. Casa avermelhada: peça pendurada. Botão direito: clique marca a casa, arraste para desenhar seta (Shift, Alt e Ctrl mudam a cor); clique esquerdo limpa. Setas do teclado, botões abaixo da lista ou clique num lance: rever lances anteriores, só para consulta (tocar no tabuleiro volta ao jogo). Premove: na vez do adversário, marque o seu próximo lance (casas vermelhas); ele sai sozinho se for legal. Botão direito ou um clique cancela.</div>
         <div class="note">Peças: conjunto "cburnett" de Colin M.L. Burnett, licença GPLv2+.</div>
       </aside>
     </div>

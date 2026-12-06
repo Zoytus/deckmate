@@ -234,7 +234,6 @@ function showPly(k: number): void {
   if (k !== cur) playSound(moveSoundOf(hist[Math.max(k, cur) - 1]), deck.sound);
   viewPly = k;
   stopGhost();
-  window.clearTimeout(focusTimer);
   deck.select(null);
   const fen = k === 0 ? game.initialFen() : hist[k - 1].fenAfter;
   board.setEffects([]);
@@ -366,11 +365,7 @@ function useCard(r: TacticReport): void {
   tick();
 }
 
-const deck = new Deck($('deck'), (c) => {
-  deck.select(c.id);
-  if (c.report) { useCard(c.report); return; }
-  focusEffect(c);
-});
+const deck = new Deck($('deck'), (c) => pickCard(c));
 const soundBtn = $('sound');
 const paintSound = () => {
   const en = getLang() === 'en';
@@ -394,23 +389,100 @@ function boardMap(fen: string): Map<string, string> {
   return m;
 }
 
+/** Efeito de cada carta ativa (só um tipo de tática aparece no tabuleiro por vez). */
 let allFx: Effect[] = [];
-let focusTimer = 0;
-/** Tocar numa carta de situação destaca só o efeito dela por alguns segundos. */
-function focusEffect(c: ActiveCard): void {
+/** Carta escolhida pelo jogador e a posição em que foi escolhida. */
+let selId: string | null = null;
+let selFen = '';
+
+const lineKey = (sq: string) => [sq.charCodeAt(0) - 97, Number(sq[1]) - 1];
+/** `s` está na reta que passa por `a` e `b` (linha, coluna ou diagonal)? */
+function onLine(s: string, a: string, b: string): boolean {
+  const [x, y] = lineKey(s), [x1, y1] = lineKey(a), [x2, y2] = lineKey(b);
+  return (x2 - x1) * (y - y1) - (y2 - y1) * (x - x1) === 0;
+}
+
+/**
+ * Casa para onde a peça em `sq` pode ir de verdade saindo da linha a-b (para o fantasma).
+ * Usa o lance da linha da análise quando ele move essa peça; senão um lance legal dela.
+ */
+function escapeSquare(fen: string, sq: string, a: string, b: string, prefer: string[] = []): string | undefined {
+  for (const u of prefer) if (u && u.slice(0, 2) === sq && !onLine(u.slice(2, 4), a, b)) return u.slice(2, 4);
+  const bm = boardMap(fen);
+  const p = bm.get(sq);
+  if (!p) return undefined;
+  const color = p === p.toUpperCase() ? 'w' : 'b';
+  const parts = fen.split(' ');
+  if (parts[1] !== color) { parts[1] = color; parts[3] = '-'; }
+  let dests: string[] = [];
+  try {
+    dests = new Chess(parts.join(' ')).moves({ square: sq as Square, verbose: true }).map((m) => m.to);
+  } catch { dests = []; }
+  dests = dests.filter((d) => !onLine(d, a, b));
+  if (!dests.length) return undefined;
+  // A mais perto da casa de origem e, no empate, a mais central
+  const [x0, y0] = lineKey(sq);
+  const score = (d: string) => {
+    const [x, y] = lineKey(d);
+    return Math.max(Math.abs(x - x0), Math.abs(y - y0)) * 10 + Math.abs(x - 3.5) + Math.abs(y - 3.5);
+  };
+  return dests.sort((u, v) => score(u) - score(v))[0];
+}
+
+/** Efeito no tabuleiro de uma carta, com destinos legais para as peças fantasmas. */
+function effectOf(a: ActiveCard): Effect {
+  const fx: Effect = { id: a.id, side: a.side, key: a.theme.key, targets: a.theme.targets, kind: a.kind };
+  const line = a.report?.line ?? [];
+  let fen = a.report && a.report.side !== 'attack' ? flipTurn(game.fen()) : game.fen();
+  const [t0, t1] = fx.targets;
+  if ((a.id === 'discoveredAttack' || a.id === 'discoveredCheck') && t0 && t1) {
+    fx.dest = escapeSquare(fen, fx.key, t0, t1, line.slice(0, 1));
+  } else if (a.id === 'skewer' && t0 && t1) {
+    // A peça da frente foge depois do lance de quem espeta
+    if (line[0] && line[0].slice(2, 4) === fx.key) {
+      try {
+        const c = new Chess(fen);
+        c.move({ from: line[0].slice(0, 2), to: line[0].slice(2, 4), promotion: line[0][4] || undefined });
+        fen = c.fen();
+      } catch { /* mantém a posição atual */ }
+    }
+    fx.dest = escapeSquare(fen, t0, fx.key, t1, line.slice(1, 2));
+  }
+  return fx;
+}
+
+/** Mostra no tabuleiro só os efeitos da carta escolhida (nenhum se nada estiver escolhido). */
+function paintSelection(): void {
+  const mode = hintEl.value;
+  deck.select((selId as ActiveCard['id']) ?? null);
+  cardsEl.querySelectorAll<HTMLElement>('.card').forEach((el) => el.classList.toggle('sel', el.dataset.card === selId));
+  board.setEffects(mode === 'beginner' && selId ? allFx.filter((f) => f.id === selId) : []);
+}
+
+/** Tocar numa carta escolhe o tipo de tática mostrado; tocar de novo na mesma esconde. */
+function pickCard(c: ActiveCard): void {
   if (hintEl.value !== 'beginner') return;
-  window.clearTimeout(focusTimer);
-  board.setEffects([{ id: c.id, side: c.side, key: c.theme.key, targets: c.theme.targets, kind: 'state' }]);
-  focusTimer = window.setTimeout(() => { board.setEffects(allFx); deck.select(null); }, 2600);
+  if (selId === c.id && selFen === game.fen()) {
+    selId = null;
+    stopGhost();
+    paintSelection();
+    return;
+  }
+  selId = c.id;
+  selFen = game.fen();
+  paintSelection();
+  if (c.report) useCard(c.report);
+  else stopGhost();
 }
 
 function renderCards(): void {
   if (viewPly !== null) return; // consultando lances antigos: cartas e efeitos ficam para a posição ao vivo
   const mode = hintEl.value;
-  window.clearTimeout(focusTimer);
   cardsEl.innerHTML = '';
   allFx = [];
   board.setEffects([]);
+  // A escolha de carta vale só para a posição em que foi feita
+  if (selFen !== game.fen()) selId = null;
   deck.select(null);
   // Peça pendurada não é carta: a casa fica avermelhada (some com as dicas desligadas)
   // Sem cartas de defesa, só as peças soltas do adversário (alvos) ficam marcadas, não as suas
@@ -472,13 +544,13 @@ function renderCards(): void {
     } else {
       sub = `${a.side === 'attack' ? t('yourChance') : t('watchOut')}: ${mode === 'beginner' ? describeState(a.id, a.theme.key, a.theme.targets, bmap) : cardHint(a.id)}`;
     }
-    if (mode === 'beginner') allFx.push({ id: a.id, side: a.side, key: a.theme.key, targets: a.theme.targets, kind: a.kind });
+    if (mode === 'beginner') allFx.push(effectOf(a));
     el.innerHTML = `<div class="cimg">${cardFace(a.id, r?.mateIn)}</div><div class="txt"><div class="tag"></div><div class="t"></div><div class="s"></div></div>`;
     (el.querySelector('.tag') as HTMLElement).textContent = a.kind === 'state' ? t('onBoard')
       : a.side === 'defense' ? t('threat') : r?.side === 'attack' ? t('yourTactic') : t('yourChance');
     (el.querySelector('.t') as HTMLElement).textContent = cardName(a.id, r?.mateIn);
     (el.querySelector('.s') as HTMLElement).textContent = sub;
-    el.onclick = () => { deck.select(a.id); if (r) useCard(r); else focusEffect(a); };
+    el.onclick = () => pickCard(a);
     cardsEl.appendChild(el);
   }
   if (!fresh) {
@@ -489,7 +561,8 @@ function renderCards(): void {
   }
   // Táticas da análise por cima das situações
   allFx.sort((x, y) => (x.kind === 'tactic' ? 1 : 0) - (y.kind === 'tactic' ? 1 : 0));
-  if (mode === 'beginner') board.setEffects(allFx);
+  if (selId && !active.some((a) => a.id === selId)) selId = null;
+  paintSelection();
 }
 
 // ------------------------------------------------------------ relógio

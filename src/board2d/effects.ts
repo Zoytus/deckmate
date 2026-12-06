@@ -377,9 +377,13 @@ class Painter {
     this.drawLine(s, fr, '#fff1f1', 2.4, 'over', 20, 27, 90, 97);
     this.flash(front, '#ff3b30', 27, 40);
     // 3. A peça da frente foge (fantasma) e o raio segue até a de trás
-    const dodge = this.sideStep(front, f.key, back);
-    this.animPiece(front, `0%{transform:translate(0,0);opacity:1} 27%{transform:translate(0,0)} 29%{transform:translate(-3px,2px)} 31%{transform:translate(3px,-2px)} 33%{transform:translate(0,0);opacity:1} 38%{opacity:.18} 90%{opacity:.18} 97%{opacity:1} 100%{opacity:1}`);
-    this.ghost(this.pieceCode(front), fr, dodge, 34, 46, 90, 0.75);
+    // Só com um lance legal de fuga: a peça não se move de um jeito que as regras não permitem
+    if (f.dest) {
+      this.animPiece(front, `0%{transform:translate(0,0);opacity:1} 27%{transform:translate(0,0)} 29%{transform:translate(-3px,2px)} 31%{transform:translate(3px,-2px)} 33%{transform:translate(0,0);opacity:1} 38%{opacity:.18} 90%{opacity:.18} 97%{opacity:1} 100%{opacity:1}`);
+      this.ghost(this.pieceCode(front), fr, this.xy(f.dest), 34, 46, 90, 0.75);
+    } else {
+      this.animPiece(front, `0%{transform:translate(0,0)} 27%{transform:translate(0,0)} 29%{transform:translate(-3px,2px)} 31%{transform:translate(3px,-2px)} 33%{transform:translate(0,0)} 100%{transform:translate(0,0)}`);
+    }
     this.drawLine(fr, bk, '#ff2424', 8, 'over', 46, 54, 90, 97);
     this.drawLine(fr, bk, '#fff1f1', 2.4, 'over', 46, 54, 90, 97);
     // 4. Impacto na peça de trás
@@ -423,9 +427,9 @@ class Painter {
     anim(right, `0%{opacity:0;transform:translateX(0)} 4%{opacity:.4} 22%{opacity:.4;transform:translateX(0)} 34%{opacity:0;transform:translateX(40px)} 100%{opacity:0;transform:translateX(40px)}`);
     // 2. A peça sai do caminho (fantasma)
     if (slider && target) {
-      const step = this.sideStep(f.key, slider, target);
       this.animPiece(f.key, `0%{opacity:1} 22%{opacity:1} 30%{opacity:.2} 90%{opacity:.2} 97%{opacity:1} 100%{opacity:1}`);
-      this.ghost(this.pieceCode(f.key), m, step, 24, 36, 90, 0.75);
+      // Fantasma faz um lance legal da peça para fora da linha
+      if (f.dest) this.ghost(this.pieceCode(f.key), m, this.xy(f.dest), 24, 36, 90, 0.75);
       // 3. Raio-x de quem estava escondido até o alvo
       const s = this.xy(slider);
       const tg = this.xy(target);

@@ -36,6 +36,8 @@ export interface Effect {
   targets: string[];
   /** 'state': situação já presente no tabuleiro; 'tactic': linha encontrada pela análise. */
   kind?: 'tactic' | 'state';
+  /** Casa legal para onde a peça que sai da linha vai (fantasma do ataque descoberto e da espetada). */
+  dest?: string;
 }
 
 const FILES = 'abcdefgh';

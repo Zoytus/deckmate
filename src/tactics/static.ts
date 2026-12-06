@@ -124,6 +124,9 @@ function discovered(pos: Position, out: StateHit[]): void {
       const tt = pieceType(pos.board[t]);
       const check = tt === KING;
       if (!check && (tt === PAWN || !(VAL[tt] > VAL[pieceType(a)] || isHanging(pos, t)))) continue;
+      // Bateria de mão dupla: o alvo enxerga quem está atrás pela mesma linha. Quando a peça da frente
+      // sai, o alvo captura primeiro (é cravada do outro lado, não ataque descoberto).
+      if (!check && slides(tt, d) && (VAL[pieceType(a)] >= VAL[tt] || isHanging(pos, s))) continue;
       const line = new Set([...between(s, t), t]);
       const canLeave = asSide(pos, c, (p) => p.legalMoves().some((mv) => moveFrom(mv) === m && !line.has(moveTo(mv))), false);
       if (!canLeave) continue;

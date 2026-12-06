@@ -8,10 +8,11 @@ import Peer, { type DataConnection } from 'peerjs';
 export type Color = 'w' | 'b';
 
 export type NetMsg =
-  | { t: 'sync'; moves: string[]; hostColor: Color }
-  | { t: 'move'; uci: string; n: number }
+  | { t: 'sync'; moves: string[]; hostColor: Color; tc?: string }
+  | { t: 'move'; uci: string; n: number; ms?: number }
   | { t: 'syncReq' }
-  | { t: 'resign'; color: Color };
+  | { t: 'resign'; color: Color }
+  | { t: 'timeout'; color: Color };
 
 export type NetStatus = 'abrindo' | 'aguardando' | 'conectando' | 'conectado' | 'desconectado' | 'erro';
 

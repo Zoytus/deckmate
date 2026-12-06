@@ -53,6 +53,13 @@
       .note { color: var(--muted); font-size: 12px; }
       #roomLink { flex: 1; min-width: 0; font: inherit; font-size: 12px; padding: 6px 8px; border-radius: 6px; border: 1px solid #3c444a; background: #1b1f22; color: var(--text); }
       #onlineStatus { color: var(--muted); }
+      #clockBox { display: flex; flex-direction: column; gap: 6px; }
+      .clk { display: flex; justify-content: space-between; align-items: center; padding: 6px 12px; border-radius: 6px; background: #1b1f22; color: var(--muted); transition: background .2s, color .2s; }
+      .clk .time { font: 700 26px/1.1 ui-monospace, Consolas, monospace; letter-spacing: 1px; }
+      .clk.on { background: #e8edf1; color: #1d2124; }
+      .clk.low .time { color: #ff5a4e; }
+      .clk.on.low { background: #ffe1de; }
+      .clk.on.low .time { color: #c0221a; }
       @media (min-width: 1440px) {
         #boardWrap { width: min(calc(100vh - 24px), calc(100vw - 760px)); }
         #deckWrap { width: 360px; height: min(calc(100vh - 24px), calc(100vw - 760px)); }
@@ -88,6 +95,10 @@
           <h1>Deck<span>mate</span></h1>
           <div id="status"></div>
         </div>
+        <div class="box" id="clockBox" style="display:none">
+          <div class="clk" id="clkTop"><span class="who"></span><span class="time"></span></div>
+          <div class="clk" id="clkBot"><span class="who"></span><span class="time"></span></div>
+        </div>
         <div class="box row">
           <button id="new">Novo jogo</button>
           <button id="undo">Desfazer</button>
@@ -98,6 +109,8 @@
         <div class="box row">
           <label>Adversário <select id="opp"><option value="cpu-b" selected>Computador (você de brancas)</option><option value="cpu-w">Computador (você de pretas)</option><option value="human">Dois jogadores (mesmo aparelho)</option><option value="online">Online (amigo por link)</option></select></label>
           <label>Dicas <select id="hint"><option value="beginner" selected>Iniciante</option><option value="advanced">Avançado</option><option value="off">Desligado</option></select></label>
+          <label>Tempo <select id="tc"></select></label>
+          <label>Defesa <select id="defense"><option value="off">Cartas de defesa proibidas</option><option value="on">Cartas de defesa permitidas</option></select></label>
           <label>Cartas <select id="lang"><option value="pt">Português</option><option value="en">English</option></select></label>
         </div>
         <div class="box" id="onlineBox" style="display:none">
@@ -113,7 +126,7 @@
           <button id="navNext" title="Próximo lance (seta para a direita)" aria-label="Próximo lance">&#9654;</button>
           <button id="navLast" title="Posição atual (seta para baixo)" aria-label="Posição atual">&#9197;</button>
         </div>
-        <div class="note">Cartas douradas: sua tática. Vermelhas: ameaça do adversário. Iniciante: o tabuleiro mostra onde está a tática e tocar na carta mostra a linha com fantasmas. Avançado: só as cartas acendem. Casa avermelhada: peça pendurada. Botão direito: clique marca a casa, arraste para desenhar seta (Shift, Alt e Ctrl mudam a cor); clique esquerdo limpa. Setas do teclado, botões abaixo da lista ou clique num lance: rever lances anteriores, só para consulta (tocar no tabuleiro volta ao jogo). Premove: na vez do adversário, marque o seu próximo lance (casas vermelhas); ele sai sozinho se for legal. Botão direito ou um clique cancela.</div>
+        <div class="note">Cartas douradas: sua tática. Vermelhas: ameaça do adversário (só com "Cartas de defesa permitidas"; o padrão mostra só os ataques de cada jogador). Iniciante: o tabuleiro mostra onde está a tática e tocar na carta mostra a linha com fantasmas. Avançado: só as cartas acendem. Casa avermelhada: peça pendurada. Botão direito: clique marca a casa, arraste para desenhar seta (Shift, Alt e Ctrl mudam a cor); clique esquerdo limpa. Setas do teclado, botões abaixo da lista ou clique num lance: rever lances anteriores, só para consulta (tocar no tabuleiro volta ao jogo). Premove: na vez do adversário, marque o seu próximo lance (casas vermelhas); ele sai sozinho se for legal. Botão direito ou um clique cancela.</div>
         <div class="note">Peças: conjunto "cburnett" de Colin M.L. Burnett, licença GPLv2+.</div>
       </aside>
     </div>

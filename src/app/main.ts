@@ -7,6 +7,7 @@ import type { AnalysisResult, TacticReport } from '../tactics/analyze';
 import { hangingSquares } from '../tactics/see';
 import { Deck, cardFace, type ActiveCard } from './deck';
 import { playSound, type MoveSound } from './sounds';
+import { ChessClock, TIME_CONTROLS, tcById, fmtClock } from './clock';
 import { staticThemes } from '../tactics/static';
 import { getLang, setLang, cardName, cardHint, describeState, t, type Lang } from './i18n';
 import { OnlineRoom, newRoomCode, type Color, type NetMsg, type NetStatus } from '../net/online';
@@ -153,9 +154,12 @@ async function userMove(from: Square, to: Square, dropped: boolean): Promise<voi
   await playedMove(rec, !dropped);
 }
 
-async function playedMove(rec: MoveRecord, animate: boolean, remote = false): Promise<void> {
+async function playedMove(rec: MoveRecord, animate: boolean, remote = false, remoteMs?: number): Promise<void> {
+  clock.moved(rec.color, game.history().length);
+  if (remote && remoteMs !== undefined) clock.set(rec.color, remoteMs);
+  if (game.status().over) clock.stop();
   if (online() && room) {
-    if (!remote) room.send({ t: 'move', uci: rec.uci, n: game.history().length - 1 });
+    if (!remote) room.send({ t: 'move', uci: rec.uci, n: game.history().length - 1, ms: clock.enabled ? Math.round(clock.left(rec.color)) : undefined });
     if (room.role === 'host') saveHostGame();
   }
   if (viewPly !== null) {
@@ -197,12 +201,14 @@ async function maybeEngine(): Promise<void> {
   refreshStatus();
   const fen = game.fen();
   const t0 = performance.now();
-  const res = await engine.analyse(game.initialFen(), game.uciHistory(), ENGINE_DEPTH, 3000);
+  // Com relógio, o computador também administra o tempo dele
+  const budget = clock.enabled ? Math.max(150, Math.min(3000, clock.left(side) / 40 + clock.tc.inc * 500)) : 3000;
+  const res = await engine.analyse(game.initialFen(), game.uciHistory(), ENGINE_DEPTH, budget);
   // Pausa mínima para o lance do computador não parecer instantâneo
-  const wait = 350 - (performance.now() - t0);
+  const wait = Math.min(350, budget) - (performance.now() - t0);
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   thinking = false;
-  if (game.fen() !== fen || !res.bestUci) { refresh(); return; }
+  if (game.fen() !== fen || !res.bestUci || game.status().over) { refresh(); return; }
   const rec = game.moveUci(res.bestUci);
   if (rec) await playedMove(rec, true);
 }
@@ -407,7 +413,11 @@ function renderCards(): void {
   board.setEffects([]);
   deck.select(null);
   // Peça pendurada não é carta: a casa fica avermelhada (some com as dicas desligadas)
-  board.setHanging(mode === 'off' || game.status().over ? [] : hangingSquares(game.fen()));
+  // Sem cartas de defesa, só as peças soltas do adversário (alvos) ficam marcadas, não as suas
+  const bm = boardMap(game.fen());
+  const viewer = viewerColor();
+  const mineSq = (sq: string) => { const p = bm.get(sq); return !!p && (p === p.toUpperCase() ? 'w' : 'b') === viewer; };
+  board.setHanging(mode === 'off' || game.status().over ? [] : hangingSquares(game.fen()).filter((sq) => defenseAllowed() || !mineSq(sq)));
   const off = () => deck.update([]);
   if (game.status().over) { off(); return; }
   if (mode === 'off') { off(); cardsEl.textContent = t('off'); return; }
@@ -444,6 +454,8 @@ function renderCards(): void {
     if (active.some((a) => a.kind === 'tactic' && a.id === h.id && a.side === side)) continue;
     active.push({ id: h.id, side, theme: { key: h.key, targets: h.targets }, kind: 'state' });
   }
+  // Cartas de defesa proibidas: ninguém vê as táticas do adversário (o jogo é sobre atacar)
+  if (!defenseAllowed()) for (let i = active.length - 1; i >= 0; i--) if (active[i].side === 'defense') active.splice(i, 1);
   deck.update(active);
   if (!active.length) { cardsEl.textContent = fresh ? t('none') : t('analysing'); return; }
   const bmap = boardMap(game.fen());
@@ -480,6 +492,70 @@ function renderCards(): void {
   if (mode === 'beginner') board.setEffects(allFx);
 }
 
+// ------------------------------------------------------------ relógio
+
+const tcEl = $<HTMLSelectElement>('tc');
+{
+  let group: HTMLOptGroupElement | null = null;
+  for (const t of TIME_CONTROLS) {
+    const o = document.createElement('option');
+    o.value = t.id;
+    o.textContent = t.group ? `${t.group} ${t.label}` : t.label;
+    if (t.group && group?.label !== t.group) { group = document.createElement('optgroup'); group.label = t.group; tcEl.appendChild(group); }
+    (t.group ? group! : tcEl).appendChild(o);
+  }
+  tcEl.value = localStorage.getItem('deckmate-tempo') ?? '10+0';
+  if (!tcEl.value) tcEl.value = '10+0';
+}
+
+const clockBox = $('clockBox');
+function paintClock(): void {
+  clockBox.style.display = clock.enabled ? '' : 'none';
+  if (!clock.enabled) return;
+  const top: 'w' | 'b' = board.isFlipped() ? 'w' : 'b';
+  const bot: 'w' | 'b' = top === 'w' ? 'b' : 'w';
+  const en = getLang() === 'en';
+  const name = (s: 'w' | 'b') => {
+    const color = s === 'w' ? (en ? 'White' : 'Brancas') : (en ? 'Black' : 'Pretas');
+    if (online()) return `${color} · ${s === myColor ? (en ? 'You' : 'Você') : (en ? 'Friend' : 'Amigo')}`;
+    const cpu = cpuSide();
+    if (cpu) return `${color} · ${s === cpu ? (en ? 'Computer' : 'Computador') : (en ? 'You' : 'Você')}`;
+    return color;
+  };
+  for (const [id, s] of [['clkTop', top], ['clkBot', bot]] as const) {
+    const el = $(id);
+    const left = clock.left(s);
+    (el.querySelector('.who') as HTMLElement).textContent = name(s);
+    (el.querySelector('.time') as HTMLElement).textContent = fmtClock(left);
+    el.classList.toggle('on', clock.active === s);
+    el.classList.toggle('low', left < 20_000);
+  }
+}
+
+function onFlag(side: 'w' | 'b'): void {
+  if (game.status().over) return;
+  game.end('timeout', side);
+  if (online()) room?.send({ t: 'timeout', color: side });
+  playSound('end', deck.sound);
+  refresh();
+}
+
+const clock = new ChessClock(() => paintClock(), onFlag);
+
+/** Reinicia o relógio no modo escolhido; se a partida já tem lances, liga para quem joga. */
+function resetClock(): void {
+  clock.reset(tcById(tcEl.value));
+  if (game.history().length && !game.status().over) clock.start(game.turn());
+}
+
+// ------------------------------------------------------------ cartas de defesa
+
+const defEl = $<HTMLSelectElement>('defense');
+defEl.value = localStorage.getItem('deckmate-defesa') === 'on' ? 'on' : 'off';
+/** Cartas de defesa proibidas (padrão): cada jogador só vê os próprios ataques. */
+const defenseAllowed = () => defEl.value === 'on';
+defEl.onchange = () => { localStorage.setItem('deckmate-defesa', defEl.value); refresh(); };
+
 // ------------------------------------------------------------ controles
 
 function resetView(): void {
@@ -492,6 +568,7 @@ function newGame(): void {
   resetView();
   game = new Game();
   analysis = null;
+  resetClock();
   board.setFlipped(online() ? myColor === 'b' : cpuSide() === 'w');
   board.setPosition(game.fen());
   board.clearSelection();
@@ -526,7 +603,7 @@ function saveHostGame(): void {
 }
 
 function sendSync(): void {
-  room?.send({ t: 'sync', moves: game.uciHistory(), hostColor });
+  room?.send({ t: 'sync', moves: game.uciHistory(), hostColor, tc: tcEl.value });
 }
 
 function applyMoves(moves: string[]): void {
@@ -535,6 +612,7 @@ function applyMoves(moves: string[]): void {
   for (const u of moves) if (!game.moveUci(u)) break;
   stopGhost();
   analysis = null;
+  resetClock();
   board.setFlipped(myColor === 'b');
   board.setPosition(game.fen());
   board.clearSelection();
@@ -555,6 +633,7 @@ async function onNet(m: NetMsg): Promise<void> {
       if (room.role !== 'guest') return;
       hostColor = m.hostColor;
       myColor = hostColor === 'w' ? 'b' : 'w';
+      if (m.tc) tcEl.value = m.tc;
       applyMoves(m.moves);
       break;
     case 'syncReq':
@@ -569,11 +648,14 @@ async function onNet(m: NetMsg): Promise<void> {
         if (room.role === 'host') sendSync(); else room.send({ t: 'syncReq' });
         return;
       }
-      await playedMove(rec, true, true);
+      await playedMove(rec, true, true, m.ms);
       break;
     }
     case 'resign':
-      if (!game.status().over) { game.end('resign', m.color); refresh(); }
+      if (!game.status().over) { game.end('resign', m.color); clock.stop(); refresh(); }
+      break;
+    case 'timeout':
+      if (!game.status().over) { clock.set(m.color, 0); clock.stop(); game.end('timeout', m.color); playSound('end', deck.sound); refresh(); }
       break;
   }
 }
@@ -650,6 +732,7 @@ $('resign').onclick = () => {
   const loser: Color = online() ? myColor : cpuSide() ? (cpuSide() === 'w' ? 'b' : 'w') : game.turn();
   if (!confirm('Desistir desta partida?')) return;
   game.end('resign', loser);
+  clock.stop();
   if (online()) room?.send({ t: 'resign', color: loser });
   refresh();
 };
@@ -675,12 +758,25 @@ $('undo').onclick = () => {
   resetView();
   game.undo();
   if (cpuSide() === game.turn()) game.undo();
+  if (clock.enabled && game.history().length) clock.start(game.turn()); else if (clock.enabled) clock.stop();
   void board.setPosition(game.fen(), true);
   board.clearSelection();
   refresh();
   void runAnalysis();
 };
-$('flip').onclick = () => { board.setFlipped(!board.isFlipped()); };
+$('flip').onclick = () => { board.setFlipped(!board.isFlipped()); paintClock(); };
+tcEl.onchange = () => {
+  localStorage.setItem('deckmate-tempo', tcEl.value);
+  if (online()) {
+    // Online, só quem criou a sala muda o tempo (vale para um jogo novo)
+    if (!room || room.role !== 'host') { alert('Só quem criou a sala escolhe o tempo.'); return; }
+    applyMoves([]);
+    saveHostGame();
+    sendSync();
+    return;
+  }
+  newGame();
+};
 oppEl.onchange = () => {
   if (!online()) { leaveRoom(); myColor = 'w'; }
   refreshOnline();
@@ -715,6 +811,7 @@ window.addEventListener('keydown', (e) => {
   game: () => game,
   board,
   premove: () => premove,
+  clock: () => clock,
   busy: () => busy || thinking || board.isAnimating(),
   online: () => ({ role: room?.role ?? null, code: room?.code ?? null, connected: !!room?.connected, myColor, status: netStatus }),
   analysis: () => (analysisFen === game.fen() ? analysis : null),

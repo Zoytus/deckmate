@@ -10,6 +10,13 @@ describe('situações na posição', () => {
     expect(show(fen)).toContain('pin:w:f6>g5,d8');
   });
 
+  it('dama atrás do cavalo cravado não é ataque descoberto (o bispo captura antes)', () => {
+    const fen = after(['e2e4', 'g8f6', 'd2d3', 'e7e5', 'c1g5']);
+    const got = show(fen);
+    expect(got).toContain('pin:w:f6>g5,d8');
+    expect(got.filter((x) => x.startsWith('discovered'))).toEqual([]);
+  });
+
   const QUIET: Array<[string, string]> = [
     ['inicial', START_FEN],
     ['peão d7 cravado pelo Bb5 não conta', after(['e2e4', 'e7e5', 'f1b5'])],
@@ -29,7 +36,7 @@ describe('situações na posição', () => {
   const CASES: Array<[string, string, string]> = [
     ['espetada no rei', '8/R1k4r/8/8/8/8/6PP/6K1 b - - 0 1', 'skewer:w:a7>c7,h7'],
     ['garfo de cavalo', 'r3k3/2N5/8/8/8/8/4P3/4K3 b - - 0 1', 'fork:w:c7>a8,e8'],
-    ['bateria para ataque descoberto', '6k1/4q3/8/8/4N3/8/5PPP/4R1K1 w - - 0 1', 'discoveredAttack:w:e4>e1,e7'],
+    ['bateria para ataque descoberto', '6k1/4q3/8/8/4N3/8/5PPP/4RK2 w - - 0 1', 'discoveredAttack:w:e4>e1,e7'],
     ['peça presa', '6k1/5ppp/1p6/b7/1P6/2P5/5PPP/6K1 b - - 0 1', 'trappedPiece:w:a5>b4'],
     ['defensor único', '6k1/5b2/6B1/3n4/8/8/8/3R2K1 w - - 0 1', 'removeDefender:w:f7>d5'],
     ['defensor sobrecarregado', '7k/3q1r2/8/3n4/8/8/6P1/3R1RK1 w - - 0 1', 'deflection:w:d7>f7,d5'],

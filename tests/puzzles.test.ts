@@ -40,10 +40,10 @@ describe.skipIf(!run)('quebra-cabeças do lichess', () => {
     const rows: string[] = [];
     const misses: string[] = [];
     const angles = [...new Set(all.map((p) => p.angle))];
-    let tot = 0, totA = 0, totFirst = 0, totTheme = 0, totD = 0, totDTheme = 0, totDn = 0;
+    let tot = 0, totA = 0, totFirst = 0, totTheme = 0, totD = 0, totDTheme = 0, totDn = 0, totCard = 0, totMulti = 0, totFalseTrap = 0;
     for (const angle of angles) {
       const ps = all.filter((p) => p.angle === angle);
-      let a = 0, first = 0, theme = 0, d = 0, dTheme = 0, dn = 0;
+      let a = 0, first = 0, theme = 0, d = 0, dTheme = 0, dn = 0, card = 0, multi = 0, falseTrap = 0;
       for (const p of ps) {
         const want = MAP[angle] ?? [];
         // Todas as cartas que o lichess aceitaria para este quebra-cabeça
@@ -55,6 +55,10 @@ describe.skipIf(!run)('quebra-cabeças do lichess', () => {
         // Acerto: alguma carta nossa corresponde a algum tema que o lichess marcou no quebra-cabeça
         const hit = want.length === 0 ? !!r : got.some((g) => accept.has(g));
         if (hit) theme++;
+        // Carta mostrada (uma por linha: o tema principal) e linhas que antes acendiam várias cartas
+        if (r && (want.length === 0 || accept.has(got[0]))) card++;
+        if (got.length > 1) multi++;
+        if (got.includes('trappedPiece') && !accept.has('trappedPiece')) falseTrap++;
         if (!hit) misses.push(`ATQ ${angle} ${p.id} r${p.rating} sol=${p.solution.slice(0, 3).join(' ')} lichess=[${p.themes.join(',')}] nosso=[${got.join(',')}] ${r?.line.join(' ') ?? '-'} aceitos=[${[...accept].join(',')}]`);
         const ff = flip(p.fen);
         if (ff) {
@@ -67,10 +71,12 @@ describe.skipIf(!run)('quebra-cabeças do lichess', () => {
         }
       }
       tot += ps.length; totA += a; totFirst += first; totTheme += theme; totD += d; totDTheme += dTheme; totDn += dn;
-      rows.push(`${angle.padEnd(18)} n=${String(ps.length).padStart(2)}  ataque=${a}  lance=${first}  tema=${theme}  | defesa n=${dn} acende=${d} tema=${dTheme}`);
+      totCard += card; totMulti += multi; totFalseTrap += falseTrap;
+      rows.push(`${angle.padEnd(18)} n=${String(ps.length).padStart(2)}  ataque=${a}  lance=${first}  tema=${theme}  carta=${card}  multi=${multi}  presaFalsa=${falseTrap}  | defesa n=${dn} acende=${d} tema=${dTheme}`);
     }
-    rows.push(`TOTAL n=${tot} ataque=${totA} lance=${totFirst} tema=${totTheme} | defesa n=${totDn} acende=${totD} tema=${totDTheme}`);
-    console.log(rows.join('\n'));
-    console.log(misses.join('\n'));
+    rows.push(`TOTAL n=${tot} ataque=${totA} lance=${totFirst} tema=${totTheme} carta=${totCard} multi=${totMulti} presaFalsa=${totFalseTrap} | defesa n=${totDn} acende=${totD} tema=${totDTheme}`);
+    const out = (s: string) => (globalThis as unknown as { process: { stdout: { write(s: string): void } } }).process.stdout.write(s + '\n');
+    out(rows.map((r) => 'ROW ' + r).join('\n'));
+    out(misses.map((m) => 'MISS ' + m).join('\n'));
   }, 3_600_000);
 });

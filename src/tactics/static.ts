@@ -149,6 +149,8 @@ function trapped(pos: Position, out: StateHit[]): void {
     const c = (e ^ 1) as Color;
     // Em xeque a peça não pode sair por causa do xeque, não por estar presa
     if (pos.side === e && pos.inCheck()) continue;
+    // Cravada não é peça presa: ela não sai por causa da cravada (já tem a carta Cravada)
+    if (pinOf(pos, s, c)) continue;
     const cheap = pos.attackersOf(s, c).filter((x) => VAL[pieceType(pos.board[x])] < VAL[pieceType(p)]);
     if (!cheap.length) continue;
     const escape = asSide(pos, e, (q) => {

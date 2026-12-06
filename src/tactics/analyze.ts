@@ -343,6 +343,8 @@ const trappedPiece: Detector = (steps, pov) => {
       const p = b.board[sq];
       if (!p || pieceColor(p) === pov || pieceType(p) === PAWN || pieceType(p) === KING) continue;
       if (isInBadSpot(st.before, sq) || !isInBadSpot(b, sq)) continue;
+      // Peça cravada não "fica presa": ela não foge por causa da cravada (a carta certa é Cravada)
+      if (pinOf(b, sq, pov)) continue;
       const t = new Position(b.fen());
       let escape = false;
       for (const m of t.legalMoves()) {

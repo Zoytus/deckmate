@@ -530,18 +530,23 @@ function renderCards(): void {
     for (const r of [fresh.attack, fresh.defense, ...(fresh.extra ?? [])]) {
       if (!r) continue;
       const side = sideOf(r.color);
+      // Uma linha = uma carta: o tema principal (os temas vêm na ordem de importância das cartas)
+      let added = false;
       for (const th of r.themes) {
+        if (added) break;
         // "Golpe tático" genérico cujo primeiro lance age sobre uma situação do tabuleiro ganha o nome dela
         if (th.id === 'tactic' && r.line[0]) {
           const from = r.line[0].slice(0, 2), to = r.line[0].slice(2, 4);
           const h = states.find((x) => NAMED.includes(x.id) && x.color === r.color && (x.key === from || x.key === to));
           if (h) {
             if (!active.some((a) => a.id === h.id && a.side === side && a.kind === 'tactic')) active.push({ id: h.id, side, report: r, theme: { key: h.key, targets: h.targets }, kind: 'tactic' });
+            added = true;
             continue;
           }
         }
         if (active.some((a) => a.id === th.id && a.side === side && a.kind === 'tactic')) continue;
         active.push({ id: th.id, side, report: r, theme: th, kind: 'tactic' });
+        added = true;
       }
     }
   }
@@ -549,6 +554,8 @@ function renderCards(): void {
   for (const h of states) {
     const side = sideOf(h.color);
     if (active.some((a) => a.kind === 'tactic' && a.id === h.id && a.side === side)) continue;
+    // A mesma peça já está numa carta de tática: não acende outra carta para ela
+    if (active.some((a) => a.kind === 'tactic' && a.side === side && a.theme.key === h.key)) continue;
     active.push({ id: h.id, side, theme: { key: h.key, targets: h.targets }, kind: 'state' });
   }
   // Cartas de defesa proibidas: ninguém vê as táticas do adversário (o jogo é sobre atacar)

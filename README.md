@@ -8,6 +8,10 @@ Os dois jogadores veem a mesma análise: o ataque de um aparece como ameaça par
 
 Padrão: cartas de defesa proibidas (cada jogador só vê os próprios ataques e as peças soltas do adversário); dá para permitir nas opções. Relógio com Bullet (1, 1|1, 2|1), Blitz (3, 3|2, 5) e Rápida (10, 15|10, 30), ou sem relógio.
 
+No modo Iniciante a peça que começa uma tática sua brilha em dourado; tocar nela ou na carta mostra só aquela tática no tabuleiro (uma por vez). Os fantasmas só fazem lances legais.
+
+Computador com três níveis: Fácil e Médio olham só 2 meios-lances e sorteiam entre lances quase tão bons quanto o melhor, então caem em garfos, cravadas e espetadas; Difícil (profundidade 4) quase nunca deixa tática.
+
 Peça pendurada não é carta: a casa dela fica avermelhada. Botão direito marca casas e desenha setas (Shift, Alt e Ctrl mudam a cor).
 
 Validação das táticas com quebra-cabeças reais do lichess (base pública CC0): `PUZZLES=1 npx vitest run tests/puzzles.test.ts`.

@@ -1,4 +1,4 @@
-import type { EngineRequest, EngineResponse, TacticsResponse } from './engine.worker';
+import type { BotLevel, EngineRequest, EngineResponse, TacticsResponse } from './engine.worker';
 
 /**
  * Cliente do motor. Usa dois Web Workers: um para os lances do computador e outro para a
@@ -34,8 +34,8 @@ export class EngineClient {
     });
   }
 
-  analyse(startFen: string, moves: string[], depth: number, timeMs?: number): Promise<EngineResponse> {
-    return this.send(this.moveWorker, { kind: 'move', startFen, moves, depth, timeMs });
+  analyse(startFen: string, moves: string[], depth: number, timeMs?: number, level?: BotLevel): Promise<EngineResponse> {
+    return this.send(this.moveWorker, { kind: 'move', startFen, moves, depth, timeMs, level });
   }
 
   tactics(startFen: string, moves: string[]): Promise<TacticsResponse> {

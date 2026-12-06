@@ -2,6 +2,7 @@ import type { Square } from 'chess.js';
 import { Chess } from 'chess.js';
 import { Game, type PromotionPiece, type MoveRecord } from '../game/game';
 import { EngineClient } from '../engine/client';
+import type { BotLevel } from '../engine/engine.worker';
 import { Board2D, type Target, type Effect } from '../board2d/Board2D';
 import type { AnalysisResult, TacticReport } from '../tactics/analyze';
 import { hangingSquares } from '../tactics/see';
@@ -21,6 +22,10 @@ const hintEl = $<HTMLSelectElement>('hint');
 const promoEl = $('promo');
 
 const ENGINE_DEPTH = 4;
+/** Nível do computador: Fácil e Médio erram às vezes e deixam táticas para o jogador. */
+const lvlEl = document.getElementById('lvl') as HTMLSelectElement;
+lvlEl.value = localStorage.getItem('deckmate-nivel') ?? 'medium';
+lvlEl.onchange = () => localStorage.setItem('deckmate-nivel', lvlEl.value);
 
 let game = new Game();
 const engine = new EngineClient();
@@ -107,7 +112,9 @@ const board = new Board2D($('board'), {
       return !!p && p.color === viewerColor();
     }
     if (busy || !humanTurn()) return false;
-    return game.legalMoves(sq as Square).length > 0;
+    const ok = game.legalMoves(sq as Square).length > 0;
+    if (ok) revealTacticAt(sq);
+    return ok;
   },
   targets(from): Target[] {
     if (premoveMode()) return premoveTargets(from);
@@ -173,6 +180,8 @@ async function playedMove(rec: MoveRecord, animate: boolean, remote = false, rem
   stopGhost();
   cardsEl.textContent = '';
   board.setEffects([]);
+  board.setTacticSquares([]);
+  tacticStarts = new Map();
   const anim = board.animateMove({ from: rec.from, to: rec.to, castle: rec.castle, enPassant: rec.enPassant }, rec.fenAfter, animate);
   // Som quando a peça pousa
   window.setTimeout(() => playMoveSound(rec), animate ? 200 : 0);
@@ -203,9 +212,11 @@ async function maybeEngine(): Promise<void> {
   const t0 = performance.now();
   // Com relógio, o computador também administra o tempo dele
   const budget = clock.enabled ? Math.max(150, Math.min(3000, clock.left(side) / 40 + clock.tc.inc * 500)) : 3000;
-  const res = await engine.analyse(game.initialFen(), game.uciHistory(), ENGINE_DEPTH, budget);
-  // Pausa mínima para o lance do computador não parecer instantâneo
-  const wait = Math.min(350, budget) - (performance.now() - t0);
+  const res = await engine.analyse(game.initialFen(), game.uciHistory(), ENGINE_DEPTH, budget, lvlEl.value as BotLevel);
+  // Pausa mínima para o lance do computador não parecer instantâneo. Se apareceu uma carta sua
+  // (uma ameaça que você criou), o computador espera mais para dar tempo de ler antes de ele responder.
+  const myCard = analysisFen === fen && !!cardsEl.querySelector('.card');
+  const wait = Math.min(myCard ? 1800 : 350, budget) - (performance.now() - t0);
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   thinking = false;
   if (game.fen() !== fen || !res.bestUci || game.status().over) { refresh(); return; }
@@ -238,6 +249,7 @@ function showPly(k: number): void {
   const fen = k === 0 ? game.initialFen() : hist[k - 1].fenAfter;
   board.setEffects([]);
   board.setHanging([]);
+  board.setTacticSquares([]);
   void board.setPosition(fen, true);
   board.setLastMove(k ? hist[k - 1].from : null, k ? hist[k - 1].to : null);
   board.setCheck(kingSquareInCheck(fen));
@@ -459,6 +471,17 @@ function paintSelection(): void {
   board.setEffects(mode === 'beginner' && selId ? allFx.filter((f) => f.id === selId) : []);
 }
 
+/** Peças que começam uma tática sua neste lance (casa de origem do 1º lance da linha). */
+let tacticStarts = new Map<string, ActiveCard>();
+
+/** Tocar numa peça que tem tática mostra essa tática no tabuleiro. */
+function revealTacticAt(sq: string): void {
+  const c = tacticStarts.get(sq);
+  if (!c || hintEl.value !== 'beginner') return;
+  if (selId === c.id && selFen === game.fen()) return;
+  pickCard(c);
+}
+
 /** Tocar numa carta escolhe o tipo de tática mostrado; tocar de novo na mesma esconde. */
 function pickCard(c: ActiveCard): void {
   if (hintEl.value !== 'beginner') return;
@@ -481,6 +504,8 @@ function renderCards(): void {
   cardsEl.innerHTML = '';
   allFx = [];
   board.setEffects([]);
+  tacticStarts = new Map();
+  board.setTacticSquares([]);
   // A escolha de carta vale só para a posição em que foi feita
   if (selFen !== game.fen()) selId = null;
   deck.select(null);
@@ -529,6 +554,15 @@ function renderCards(): void {
   // Cartas de defesa proibidas: ninguém vê as táticas do adversário (o jogo é sobre atacar)
   if (!defenseAllowed()) for (let i = active.length - 1; i >= 0; i--) if (active[i].side === 'defense') active.splice(i, 1);
   deck.update(active);
+  // Peças que começam uma tática sua agora ganham brilho dourado (Iniciante); tocar nelas mostra a tática
+  tacticStarts = new Map();
+  if (mode === 'beginner') {
+    for (const a of active) {
+      const u = a.report?.line[0];
+      if (a.kind === 'tactic' && a.side === 'attack' && a.report?.side === 'attack' && u && !tacticStarts.has(u.slice(0, 2))) tacticStarts.set(u.slice(0, 2), a);
+    }
+  }
+  board.setTacticSquares([...tacticStarts.keys()]);
   if (!active.length) { cardsEl.textContent = fresh ? t('none') : t('analysing'); return; }
   const bmap = boardMap(game.fen());
   for (const a of active) {
@@ -737,6 +771,7 @@ function refreshOnline(): void {
   const on = online();
   onlineBox.style.display = on ? '' : 'none';
   $('undo').style.display = on ? 'none' : '';
+  $('lvlLabel').style.display = oppEl.value.startsWith('cpu') ? '' : 'none';
   if (!on) return;
   const you = myColor === 'w' ? 'brancas' : 'pretas';
   let txt = room ? (netStatus ? STATUS_TEXT[netStatus] : '') : 'Crie uma sala e mande o link para um amigo.';
@@ -888,6 +923,8 @@ window.addEventListener('keydown', (e) => {
   busy: () => busy || thinking || board.isAnimating(),
   online: () => ({ role: room?.role ?? null, code: room?.code ?? null, connected: !!room?.connected, myColor, status: netStatus }),
   analysis: () => (analysisFen === game.fen() ? analysis : null),
+  engine,
+  play: (uci: string) => userMove(uci.slice(0, 2) as Square, uci.slice(2, 4) as Square, false),
   loadFen: (fen: string) => {
     resetView();
     game = new Game(fen);

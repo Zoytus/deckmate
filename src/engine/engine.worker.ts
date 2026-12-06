@@ -1,6 +1,7 @@
 import { Position, moveToUci } from '../core/board';
 import { Searcher } from './search';
-import { analyze, carryFrom, type AnalysisResult, type Carry } from '../tactics/analyze';
+import { weakSearch, lastTeach, type BotLevel } from './weak';
+import { analyze, attackOnly, carryFrom, type AnalysisResult, type Carry } from '../tactics/analyze';
 
 export interface EngineRequest {
   id: number;
@@ -9,7 +10,10 @@ export interface EngineRequest {
   moves: string[];
   depth: number;
   timeMs?: number;
+  level?: BotLevel;
 }
+
+export type { BotLevel };
 
 export interface EngineResponse {
   id: number;
@@ -20,6 +24,7 @@ export interface EngineResponse {
   nodes: number;
   mateIn: number | null;
   ms: number;
+  teach?: { traps: number; tried: number; found: boolean } | null;
 }
 
 export interface TacticsResponse {
@@ -59,7 +64,10 @@ self.onmessage = (e: MessageEvent<EngineRequest>) => {
   }
   const pos = new Position(req.startFen);
   pos.playUci(req.moves);
-  const r = searcher.search(pos, { depth: req.depth, timeMs: req.timeMs });
+  const r = req.level && req.level !== 'hard' ? weakSearch(searcher, pos, req.level, Math.random,
+    // Confere com o mesmo analisador das cartas: depois desse lance o jogador tem uma tática de verdade
+    (uci) => !!attackOnly(req.startFen, [...req.moves, uci]),
+    performance.now() + Math.min(req.timeMs ?? 2200, 2200)) : searcher.search(pos, { depth: req.depth, timeMs: req.timeMs });
   const res: EngineResponse = {
     id: req.id,
     bestUci: r.bestMove ? moveToUci(r.bestMove) : null,
@@ -69,6 +77,7 @@ self.onmessage = (e: MessageEvent<EngineRequest>) => {
     nodes: r.nodes,
     mateIn: r.mateIn,
     ms: Math.round(performance.now() - t0),
+    teach: req.level && req.level !== 'hard' ? lastTeach : null,
   };
   (self as unknown as Worker).postMessage(res);
 };

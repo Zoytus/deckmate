@@ -79,6 +79,8 @@ function addStyles(): void {
   .b2 .hl-sel { background: rgba(255, 214, 90, .62); }
   .b2 .hl-pre { background: rgba(244, 92, 72, .55); box-shadow: inset 0 0 0 3px rgba(200, 50, 40, .55); }
   .b2 .hl-hover { box-shadow: inset 0 0 0 4px rgba(255,255,255,.75); }
+  .b2 .hl-tac { box-shadow: inset 0 0 0 4px rgba(255, 200, 58, .95), inset 0 0 22px 6px rgba(255, 190, 40, .55); animation: b2tac 1.4s ease-in-out infinite; }
+  @keyframes b2tac { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
   .b2 .hl-hang { background: radial-gradient(circle, rgba(230,45,40,.55) 0%, rgba(230,45,40,.38) 55%, rgba(230,45,40,.18) 100%); box-shadow: inset 0 0 0 3px rgba(210,40,35,.55); }
   .b2 .mark { opacity: .8; }
   .b2 .hl-check { background: radial-gradient(circle, rgba(255,40,40,.95) 0%, rgba(255,60,60,.55) 40%, rgba(255,60,60,0) 72%); }
@@ -120,6 +122,7 @@ export class Board2D {
   private effects: Effect[] = [];
   private animating = 0;
   private hanging: string[] = [];
+  private tacticSq: string[] = [];
   // Anotações com o botão direito: casas marcadas e setas (chave "e2e4"), cada uma com sua cor
   private marks = new Map<string, string>();
   private arrows = new Map<string, string>();
@@ -351,6 +354,12 @@ export class Board2D {
   }
 
   /** Peças penduradas: a casa fica avermelhada (não é carta). */
+  /** Peças que começam uma tática do jogador: brilho dourado pulsando. */
+  setTacticSquares(squares: string[]): void {
+    this.tacticSq = squares;
+    this.refreshOverlay();
+  }
+
   setHanging(squares: string[]): void {
     this.hanging = squares;
     this.refreshOverlay();
@@ -452,6 +461,7 @@ export class Board2D {
     if (this.lastMove) for (const sq of this.lastMove) this.square('hl-last', sq, this.hlLayer);
     if (this.premove) for (const sq of this.premove) this.square('hl-pre', sq, this.hlLayer);
     for (const sq of this.hanging) this.square('hl-hang', sq, this.hlLayer);
+    for (const sq of this.tacticSq) if (sq !== this.selected) this.square('hl-tac', sq, this.hlLayer);
     if (this.checkSq) this.square('hl-check', this.checkSq, this.hlLayer);
     if (this.selected) {
       this.square('hl-sel', this.selected, this.hlLayer);

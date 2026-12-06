@@ -715,6 +715,23 @@ export function analyze(startFen: string, moves: string[], options: AnalyzeOptio
   return { attack, defense, extra };
 }
 
+/** Só a tática de quem joga (a carta de ataque), sem olhar o outro lado: metade do custo de `analyze`. */
+export function attackOnly(startFen: string, moves: string[], options: AnalyzeOptions = {}): TacticReport | null {
+  const opts: Required<AnalyzeOptions> = {
+    maxDepth: options.maxDepth ?? 6,
+    maxNodes: options.maxNodes ?? 300_000,
+    threshold: options.threshold ?? GAIN_THRESHOLD,
+  };
+  const pos = new Position(startFen);
+  pos.playUci(moves);
+  if (!pos.hasLegalMove()) return null;
+  const last = pos.lastMove();
+  const recapture = last && last.move && last.captured
+    ? { sq: moveTo(last.move), value: PIECE_VALUE[pieceType(last.captured)] }
+    : null;
+  return findReport(pos, opts, recapture, 'attack');
+}
+
 /** Primeiros lances a carregar para a posição seguinte. */
 export function carryFrom(prev: AnalysisResult): Carry {
   const all = [prev.attack, prev.defense, ...prev.extra].filter((r): r is TacticReport => !!r);

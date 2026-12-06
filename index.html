@@ -109,6 +109,7 @@
         </div>
         <div class="box row">
           <label>Adversário <select id="opp"><option value="cpu-b" selected>Computador (você de brancas)</option><option value="cpu-w">Computador (você de pretas)</option><option value="human">Dois jogadores (mesmo aparelho)</option><option value="online">Online (amigo por link)</option></select></label>
+          <label id="lvlLabel">Nível <select id="lvl"><option value="easy">Fácil</option><option value="medium" selected>Médio</option><option value="hard">Difícil</option></select></label>
           <label>Dicas <select id="hint"><option value="beginner" selected>Iniciante</option><option value="advanced">Avançado</option><option value="off">Desligado</option></select></label>
           <label>Tempo <select id="tc"></select></label>
           <label>Defesa <select id="defense"><option value="off">Cartas de defesa proibidas</option><option value="on">Cartas de defesa permitidas</option></select></label>
@@ -127,7 +128,7 @@
           <button id="navNext" title="Próximo lance (seta para a direita)" aria-label="Próximo lance">&#9654;</button>
           <button id="navLast" title="Posição atual (seta para baixo)" aria-label="Posição atual">&#9197;</button>
         </div>
-        <div class="note">Cartas douradas: sua tática. Vermelhas: ameaça do adversário (só com "Cartas de defesa permitidas"; o padrão mostra só os ataques de cada jogador). Iniciante: toque numa carta para ver no tabuleiro só aquela tática, com a linha em peças fantasmas; toque de novo para esconder. Avançado: só as cartas acendem. Casa avermelhada: peça pendurada. Botão direito: clique marca a casa, arraste para desenhar seta (Shift, Alt e Ctrl mudam a cor); clique esquerdo limpa. Setas do teclado, botões abaixo da lista ou clique num lance: rever lances anteriores, só para consulta (tocar no tabuleiro volta ao jogo). Premove: na vez do adversário, marque o seu próximo lance (casas vermelhas); ele sai sozinho se for legal. Botão direito ou um clique cancela.</div>
+        <div class="note">Cartas douradas: sua tática. Vermelhas: ameaça do adversário (só com "Cartas de defesa permitidas"; o padrão mostra só os ataques de cada jogador). Iniciante: a peça que começa uma tática sua brilha em dourado; toque nela (ou na carta) para ver só aquela tática, com a linha em peças fantasmas; toque de novo na carta para esconder. Nível do computador: Fácil e Médio erram às vezes e deixam táticas para você; Difícil quase nunca deixa. Avançado: só as cartas acendem. Casa avermelhada: peça pendurada. Botão direito: clique marca a casa, arraste para desenhar seta (Shift, Alt e Ctrl mudam a cor); clique esquerdo limpa. Setas do teclado, botões abaixo da lista ou clique num lance: rever lances anteriores, só para consulta (tocar no tabuleiro volta ao jogo). Premove: na vez do adversário, marque o seu próximo lance (casas vermelhas); ele sai sozinho se for legal. Botão direito ou um clique cancela.</div>
         <div class="note">Peças: conjunto "cburnett" de Colin M.L. Burnett, licença GPLv2+.</div>
       </aside>
     </div>

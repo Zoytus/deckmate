@@ -4,6 +4,8 @@ Xadrez no navegador com cartas de táticas: quando existe uma tática real no pr
 
 Jogar: https://zoytus.github.io/deckmate/
 
+Os dois jogadores veem a mesma análise: o ataque de um aparece como ameaça para o outro, e uma ameaça não evitada continua no lance seguinte. As peças deslizam nos lances, na navegação e nos fantasmas; cada lance tem som (lance, captura, xeque, roque, promoção, fim). Premove na vez do adversário.
+
 Peça pendurada não é carta: a casa dela fica avermelhada. Botão direito marca casas e desenha setas (Shift, Alt e Ctrl mudam a cor).
 
 Validação das táticas com quebra-cabeças reais do lichess (base pública CC0): `PUZZLES=1 npx vitest run tests/puzzles.test.ts`.

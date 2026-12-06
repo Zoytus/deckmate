@@ -24,6 +24,8 @@ export interface BoardHandlers {
   canSelect(sq: string): boolean;
   targets(from: string): Target[];
   onUserMove(from: string, to: string, dropped: boolean): void;
+  /** Botão direito no tabuleiro (cancela premove). */
+  onCancel?(): void;
 }
 
 /** Um efeito tático no tabuleiro. key/targets seguem o ThemeHit do analisador. */
@@ -38,7 +40,7 @@ export interface Effect {
 
 const FILES = 'abcdefgh';
 const SVGNS = 'http://www.w3.org/2000/svg';
-const MOVE_MS = 170;
+const MOVE_MS = 260;
 
 function parseFen(fen: string): Map<string, string> {
   const m = new Map<string, string>();
@@ -65,11 +67,15 @@ function addStyles(): void {
   .b2 .pc svg { width: 100%; height: 100%; display: block; filter: drop-shadow(0 1.5px 1px rgba(0,0,0,.25)); }
   .b2 .pc.drag { transition: none; z-index: 5; }
   .b2 .pc.drag svg { transform: scale(1.12); filter: drop-shadow(0 6px 6px rgba(0,0,0,.35)); }
-  .b2 .pc.out { opacity: 0; transition: opacity 140ms; }
-  .b2 .pc.dim { opacity: .35; }
-  .b2 .pc.ghost { opacity: .55; filter: drop-shadow(0 0 6px #8fdcff) drop-shadow(0 0 2px #8fdcff); }
+  .b2 .pc.out { opacity: 0; transition: transform ${MOVE_MS}ms cubic-bezier(.3,.7,.3,1), opacity ${MOVE_MS}ms ease-in; }
+  .b2 .pc.in svg { animation: b2pcIn ${MOVE_MS}ms ease-out both; }
+  .b2 .pc.dim { opacity: .3; transition: transform ${MOVE_MS}ms cubic-bezier(.3,.7,.3,1), opacity .2s; }
+  .b2 .pc.ghost { opacity: .6; z-index: 3; filter: drop-shadow(0 0 6px #8fdcff) drop-shadow(0 0 2px #8fdcff); transition: transform ${MOVE_MS + 120}ms cubic-bezier(.35,.6,.25,1), opacity .2s; }
+  .b2 .pc.ghost.same { opacity: 0; }
+  @keyframes b2pcIn { 0% { transform: scale(.6); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
   .b2 .hl-last { background: rgba(255, 214, 90, .42); }
   .b2 .hl-sel { background: rgba(255, 214, 90, .62); }
+  .b2 .hl-pre { background: rgba(244, 92, 72, .55); box-shadow: inset 0 0 0 3px rgba(200, 50, 40, .55); }
   .b2 .hl-hover { box-shadow: inset 0 0 0 4px rgba(255,255,255,.75); }
   .b2 .hl-hang { background: radial-gradient(circle, rgba(230,45,40,.55) 0%, rgba(230,45,40,.38) 55%, rgba(230,45,40,.18) 100%); box-shadow: inset 0 0 0 3px rgba(210,40,35,.55); }
   .b2 .mark { opacity: .8; }
@@ -101,10 +107,11 @@ export class Board2D {
   private dotLayer: HTMLDivElement;
   private fxOver: SVGSVGElement;
   private pieces = new Map<string, HTMLDivElement>();
-  private ghosts: HTMLDivElement[] = [];
+  private ghosts = new Map<string, HTMLDivElement>();
   private flipped = false;
   private selected: string | null = null;
   private lastMove: [string, string] | null = null;
+  private premove: [string, string] | null = null;
   private checkSq: string | null = null;
   private drag: { from: string; el: HTMLDivElement; sx: number; sy: number; active: boolean; pid: number } | null = null;
   private hoverSq: string | null = null;
@@ -211,67 +218,76 @@ export class Board2D {
     return el;
   }
 
-  setPosition(fen: string): void {
+  /**
+   * Leva o conjunto de peças `map` até a posição `fen`. Peças que mudaram de casa deslizam
+   * (casando cada peça que sumiu com a mais próxima do mesmo tipo que apareceu); capturadas somem
+   * aos poucos; novas surgem. Usado nos lances, na navegação e nos fantasmas.
+   */
+  private sync(map: Map<string, HTMLDivElement>, fen: string, animate: boolean, extraClass = ''): boolean {
     const want = parseFen(fen);
-    for (const [sq, el] of this.pieces) {
-      if (want.get(sq) !== el.dataset.code) {
-        el.remove();
-        this.pieces.delete(sq);
-      }
-    }
-    for (const [sq, code] of want) {
-      let el = this.pieces.get(sq);
-      if (!el) {
-        el = this.makePiece(code);
-        el.style.transition = 'none';
-        this.place(el, sq);
-        void el.offsetWidth;
-        el.style.transition = '';
-        this.pieces.set(sq, el);
+    const gone: Array<[string, HTMLDivElement]> = [];
+    for (const [sq, el] of map) if (want.get(sq) !== el.dataset.code) gone.push([sq, el]);
+    const added: Array<[string, string]> = [];
+    for (const [sq, code] of want) if (map.get(sq)?.dataset.code !== code) added.push([sq, code]);
+    for (const [sq] of gone) map.delete(sq);
+    const dist = (a: string, b: string) => Math.hypot(a.charCodeAt(0) - b.charCodeAt(0), Number(a[1]) - Number(b[1]));
+    // Pares (peça que saiu, casa nova) do mais perto para o mais longe
+    const pairs: Array<[number, number, number]> = [];
+    gone.forEach(([gs, el], i) => added.forEach(([as, code], j) => { if (el.dataset.code === code) pairs.push([dist(gs, as), i, j]); }));
+    pairs.sort((a, b) => a[0] - b[0]);
+    const usedG = new Set<number>();
+    const usedA = new Set<number>();
+    let moved = false;
+    for (const [, i, j] of pairs) {
+      if (usedG.has(i) || usedA.has(j)) continue;
+      usedG.add(i); usedA.add(j);
+      const el = gone[i][1];
+      const to = added[j][0];
+      map.set(to, el);
+      el.classList.remove('drag', 'out');
+      if (animate) {
+        el.style.zIndex = '4';
+        moved = true;
+        window.setTimeout(() => { if (map.get(to) === el) el.style.zIndex = ''; }, MOVE_MS + 30);
       } else {
-        this.place(el, sq);
+        el.style.transition = 'none';
       }
-      el.classList.remove('drag', 'dim');
+      this.place(el, to);
+      if (!animate) { void el.offsetWidth; el.style.transition = ''; }
     }
+    gone.forEach(([, el], i) => {
+      if (usedG.has(i)) return;
+      if (animate) { el.classList.add('out'); window.setTimeout(() => el.remove(), MOVE_MS); } else el.remove();
+    });
+    added.forEach(([sq, code], j) => {
+      if (usedA.has(j)) return;
+      const el = this.makePiece(code);
+      if (extraClass) el.classList.add(...extraClass.split(' '));
+      el.style.transition = 'none';
+      this.place(el, sq);
+      void el.offsetWidth;
+      el.style.transition = '';
+      if (animate) { el.classList.add('in'); window.setTimeout(() => el.classList.remove('in'), MOVE_MS + 40); }
+      map.set(sq, el);
+    });
+    for (const el of map.values()) el.classList.remove('drag');
+    return moved;
   }
 
-  animateMove(mv: MoveAnim, fenAfter: string, animate = true): Promise<void> {
-    this.selected = null;
-    const el = this.pieces.get(mv.from);
-    if (!el || !animate) {
-      this.setPosition(fenAfter);
-      this.refreshOverlay();
-      return Promise.resolve();
-    }
-    const capSq = mv.enPassant ? mv.to[0] + mv.from[1] : mv.to;
-    const victim = this.pieces.get(capSq);
-    if (victim && victim !== el) {
-      this.pieces.delete(capSq);
-      victim.classList.add('out');
-      setTimeout(() => victim.remove(), 160);
-    }
-    this.pieces.delete(mv.from);
-    this.pieces.set(mv.to, el);
-    el.style.zIndex = '4';
-    this.place(el, mv.to);
-    if (mv.castle) {
-      const rank = mv.from[1];
-      const ks = mv.to[0] === 'g';
-      const rf = (ks ? 'h' : 'a') + rank;
-      const rt = (ks ? 'f' : 'd') + rank;
-      const rook = this.pieces.get(rf);
-      if (rook) { this.pieces.delete(rf); this.pieces.set(rt, rook); this.place(rook, rt); }
-    }
+  /** Coloca a posição. Com `animate`, as peças deslizam até as casas novas. */
+  setPosition(fen: string, animate = false): Promise<void> {
+    for (const el of this.pieces.values()) el.classList.remove('dim');
+    const moved = this.sync(this.pieces, fen, animate);
+    if (!animate || !moved) return Promise.resolve();
     this.animating++;
+    return new Promise((resolve) => window.setTimeout(() => { this.animating--; resolve(); }, MOVE_MS + 20));
+  }
+
+  animateMove(_mv: MoveAnim, fenAfter: string, animate = true): Promise<void> {
+    this.selected = null;
+    const p = this.setPosition(fenAfter, animate);
     this.refreshOverlay();
-    return new Promise((resolve) => {
-      setTimeout(() => {
-        el.style.zIndex = '';
-        this.animating--;
-        this.setPosition(fenAfter);
-        resolve();
-      }, MOVE_MS + 20);
-    });
+    return p;
   }
 
   isAnimating(): boolean {
@@ -282,24 +298,27 @@ export class Board2D {
     return this.pieces.get(sq)?.dataset.code ?? null;
   }
 
-  /** Mostra a posição dos fantasmas (linha da carta). null volta ao normal. */
+  /**
+   * Mostra a posição dos fantasmas (linha da carta). Os fantasmas formam uma posição completa;
+   * os que coincidem com a peça real ficam invisíveis, e cada lance da linha desliza de verdade.
+   * null volta ao normal.
+   */
   showGhost(ghostFen: string | null, realFen: string): void {
-    for (const g of this.ghosts) g.remove();
-    this.ghosts = [];
-    for (const el of this.pieces.values()) el.classList.remove('dim');
-    if (!ghostFen) return;
-    const real = parseFen(realFen);
-    const ghost = parseFen(ghostFen);
-    for (const [sq, code] of ghost) {
-      if (real.get(sq) === code) continue;
-      const g = this.makePiece(code);
-      g.classList.add('ghost');
-      g.style.transition = 'none';
-      this.place(g, sq);
-      g.style.zIndex = '3';
-      this.ghosts.push(g);
+    if (!ghostFen) {
+      for (const g of this.ghosts.values()) { g.classList.add('out'); window.setTimeout(() => g.remove(), MOVE_MS); }
+      this.ghosts.clear();
+      for (const el of this.pieces.values()) el.classList.remove('dim');
+      return;
     }
-    for (const [sq, el] of this.pieces) if (ghost.get(sq) !== real.get(sq)) el.classList.add('dim');
+    const real = parseFen(realFen);
+    if (!this.ghosts.size) this.sync(this.ghosts, realFen, false, 'ghost');
+    this.sync(this.ghosts, ghostFen, true, 'ghost');
+    const ghost = parseFen(ghostFen);
+    for (const [sq, g] of this.ghosts) {
+      g.classList.add('ghost');
+      g.classList.toggle('same', real.get(sq) === g.dataset.code);
+    }
+    for (const [sq, el] of this.pieces) el.classList.toggle('dim', ghost.get(sq) !== real.get(sq));
   }
 
   // ------------------------------------------------------------ destaques
@@ -307,6 +326,16 @@ export class Board2D {
   setLastMove(from: string | null, to: string | null): void {
     this.lastMove = from && to ? [from, to] : null;
     this.refreshOverlay();
+  }
+
+  /** Premove marcado (casas em vermelho-coral). */
+  setPremove(from: string | null, to: string | null): void {
+    this.premove = from && to ? [from, to] : null;
+    this.refreshOverlay();
+  }
+
+  getPremove(): string[] | null {
+    return this.premove;
   }
 
   setCheck(sq: string | null): void {
@@ -419,6 +448,7 @@ export class Board2D {
     this.hlLayer.innerHTML = '';
     this.dotLayer.innerHTML = '';
     if (this.lastMove) for (const sq of this.lastMove) this.square('hl-last', sq, this.hlLayer);
+    if (this.premove) for (const sq of this.premove) this.square('hl-pre', sq, this.hlLayer);
     for (const sq of this.hanging) this.square('hl-hang', sq, this.hlLayer);
     if (this.checkSq) this.square('hl-check', this.checkSq, this.hlLayer);
     if (this.selected) {
@@ -466,6 +496,13 @@ export class Board2D {
     const sq = this.sqAt(e.clientX, e.clientY);
     if (!sq) return;
     if (e.button === 2) {
+      if (this.premove || this.selected) {
+        // Botão direito com premove ou peça selecionada: só cancela
+        this.selected = null;
+        this.handlers.onCancel?.();
+        this.refreshOverlay();
+        return;
+      }
       // Botão direito: começa uma marcação (clique) ou seta (arrasto)
       this.rdrag = { from: sq, color: this.annColor(e, 'arrow'), to: sq };
       try { this.root.setPointerCapture(e.pointerId); } catch { /* ponteiro sintético */ }

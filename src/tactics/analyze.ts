@@ -55,6 +55,16 @@ export interface TacticReport {
 export interface AnalysisResult {
   attack: TacticReport | null;
   defense: TacticReport | null;
+  /** Táticas da posição anterior que continuam valendo (ameaça não evitada, tática não jogada). */
+  extra: TacticReport[];
+}
+
+/** Primeiros lances das táticas da posição anterior, para conferir se continuam valendo. */
+export interface Carry {
+  /** Ameaças do lado que agora joga (viram ataque). */
+  attack: string[];
+  /** Táticas de quem acabou de jogar e não foram usadas (viram ameaça). */
+  threat: string[];
 }
 
 export const VAL = [0, 1, 3, 3, 5, 9, 99];
@@ -651,7 +661,20 @@ export function confirmFirstMove(
 }
 
 /** Analisa a posição após `moves` a partir de `startFen`. */
-export function analyze(startFen: string, moves: string[], options: AnalyzeOptions = {}): AnalysisResult {
+/** Confere uma tática específica (pelo primeiro lance) na posição atual. */
+function checkFirst(
+  pos: Position, opts: Required<AnalyzeOptions>, recapture: { sq: number; value: number } | null,
+  uci: string, side: 'attack' | 'defense',
+): TacticReport | null {
+  const m = pos.legalMoves().find((x) => moveToUci(x) === uci);
+  if (m === undefined) return null;
+  const f = findTactic(pos, opts, recapture, [m]);
+  if (!f) return null;
+  const r = report(pos, f, side);
+  return isPlainGrab(pos, f, r) ? null : r;
+}
+
+export function analyze(startFen: string, moves: string[], options: AnalyzeOptions = {}, carry?: Carry): AnalysisResult {
   const opts: Required<AnalyzeOptions> = {
     maxDepth: options.maxDepth ?? 6,
     maxNodes: options.maxNodes ?? 300_000,
@@ -659,7 +682,7 @@ export function analyze(startFen: string, moves: string[], options: AnalyzeOptio
   };
   const pos = new Position(startFen);
   pos.playUci(moves);
-  if (!pos.hasLegalMove()) return { attack: null, defense: null };
+  if (!pos.hasLegalMove()) return { attack: null, defense: null, extra: [] };
 
   const last = pos.lastMove();
   const recapture = last && last.move && last.captured
@@ -667,12 +690,36 @@ export function analyze(startFen: string, moves: string[], options: AnalyzeOptio
     : null;
 
   const attack = findReport(pos, opts, recapture, 'attack');
+  const extra: TacticReport[] = [];
+  const seen = (side: 'attack' | 'defense', uci: string) =>
+    [attack, ...extra].some((r) => r && r.side === side && r.line[0] === uci);
+  // Ameaça que o adversário não evitou continua: agora é ataque de quem joga
+  for (const u of new Set(carry?.attack ?? [])) {
+    if (seen('attack', u)) continue;
+    const r = checkFirst(pos, opts, recapture, u, 'attack');
+    if (r) extra.push(r);
+  }
 
   let defense: TacticReport | null = null;
   if (!pos.inCheck()) {
     pos.makeNull();
     defense = findReport(pos, opts, null, 'defense');
+    // Tática que quem acabou de jogar não usou continua como ameaça
+    for (const u of new Set(carry?.threat ?? [])) {
+      if (defense?.line[0] === u || extra.some((r) => r.side === 'defense' && r.line[0] === u)) continue;
+      const r = checkFirst(pos, opts, null, u, 'defense');
+      if (r) extra.push(r);
+    }
     pos.unmakeNull();
   }
-  return { attack, defense };
+  return { attack, defense, extra };
+}
+
+/** Primeiros lances a carregar para a posição seguinte. */
+export function carryFrom(prev: AnalysisResult): Carry {
+  const all = [prev.attack, prev.defense, ...prev.extra].filter((r): r is TacticReport => !!r);
+  return {
+    attack: all.filter((r) => r.side === 'defense').map((r) => r.line[0]),
+    threat: all.filter((r) => r.side === 'attack').map((r) => r.line[0]),
+  };
 }

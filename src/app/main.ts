@@ -6,6 +6,7 @@ import { Board2D, type Target, type Effect } from '../board2d/Board2D';
 import type { AnalysisResult, TacticReport } from '../tactics/analyze';
 import { hangingSquares } from '../tactics/see';
 import { Deck, cardFace, type ActiveCard } from './deck';
+import { playSound, type MoveSound } from './sounds';
 import { staticThemes } from '../tactics/static';
 import { getLang, setLang, cardName, cardHint, describeState, t, type Lang } from './i18n';
 import { OnlineRoom, newRoomCode, type Color, type NetMsg, type NetStatus } from '../net/online';
@@ -35,25 +36,95 @@ let hostColor: Color = 'w';
 const online = () => oppEl.value === 'online';
 
 const cpuSide = (): 'w' | 'b' | null => (oppEl.value === 'cpu-b' ? 'b' : oppEl.value === 'cpu-w' ? 'w' : null);
+/** Cor de quem olha a tela: online, a sua; contra o computador, a do humano; no mesmo aparelho, quem joga. */
+const viewerColor = (): 'w' | 'b' => {
+  if (online()) return myColor;
+  const cpu = cpuSide();
+  if (cpu) return cpu === 'w' ? 'b' : 'w';
+  return game.turn();
+};
 const humanTurn = () => {
   if (game.status().over) return false;
   if (online()) return !!room?.connected && game.turn() === myColor;
   return game.turn() !== cpuSide();
 };
 
+// ------------------------------------------------------------ premove
+/** Pode marcar premove: é a vez do adversário (computador ou amigo online) e a partida está em andamento. */
+const premoveMode = () => {
+  if (game.status().over || viewPly !== null) return false;
+  if (online()) return !!room?.connected && game.turn() !== myColor;
+  const cpu = cpuSide();
+  return !!cpu && game.turn() === cpu;
+};
+let premove: { from: string; to: string } | null = null;
+
+/** Lances possíveis da peça na posição atual, como se fosse a vez dela (mais as capturas de peão). */
+function premoveTargets(from: string): Target[] {
+  const me = viewerColor();
+  const p = game.fen().split(' ');
+  p[1] = me;
+  p[3] = '-';
+  const out = new Map<string, boolean>();
+  try {
+    const c = new Chess(p.join(' '), { skipValidation: true });
+    const pc = c.get(from as Square);
+    if (!pc || pc.color !== me) return [];
+    for (const m of c.moves({ square: from as Square, verbose: true })) out.set(m.to, !!m.captured);
+    if (pc.type === 'p') {
+      const f = from.charCodeAt(0);
+      const r = Number(from[1]) + (me === 'w' ? 1 : -1);
+      for (const df of [-1, 1]) {
+        const sq = String.fromCharCode(f + df) + r;
+        if (r >= 1 && r <= 8 && f + df >= 97 && f + df <= 104 && c.get(sq as Square)?.color !== me) out.set(sq, !!c.get(sq as Square));
+      }
+    }
+  } catch { return []; }
+  return [...out].map(([to, capture]) => ({ to, capture }));
+}
+
+function setPremove(p: { from: string; to: string } | null): void {
+  premove = p;
+  board.setPremove(p ? p.from : null, p ? p.to : null);
+}
+
+/** Na sua vez, executa o premove se ele for legal; senão o descarta. */
+async function tryPremove(): Promise<void> {
+  if (!premove || !humanTurn() || busy) return;
+  const { from, to } = premove;
+  setPremove(null);
+  const rec = game.legalMoves(from as Square).some((m) => m.to === to) ? game.move(from as Square, to as Square, 'q') : null;
+  if (rec) await playedMove(rec, true);
+}
+
 const board = new Board2D($('board'), {
   canSelect(sq) {
-    if (busy || !humanTurn()) return false;
     if (viewPly !== null) { goLive(); return false; } // consultando: o primeiro toque volta ao jogo
+    if (premoveMode()) {
+      const p = new Chess(game.fen()).get(sq as Square);
+      if (premove) setPremove(null); // um toque novo troca ou cancela o premove
+      return !!p && p.color === viewerColor();
+    }
+    if (busy || !humanTurn()) return false;
     return game.legalMoves(sq as Square).length > 0;
   },
   targets(from): Target[] {
+    if (premoveMode()) return premoveTargets(from);
     const seen = new Map<string, boolean>();
     for (const m of game.legalMoves(from as Square)) seen.set(m.to, !!m.captured);
     return [...seen].map(([to, capture]) => ({ to, capture }));
   },
   onUserMove(from, to, dropped) {
+    if (premoveMode()) {
+      setPremove({ from, to });
+      if (dropped) void board.setPosition(game.fen());
+      playSound('premove', deck.sound);
+      return;
+    }
     void userMove(from as Square, to as Square, dropped);
+  },
+  onCancel() {
+    if (premove) setPremove(null);
   },
 });
 
@@ -78,7 +149,7 @@ async function userMove(from: Square, to: Square, dropped: boolean): Promise<voi
     busy = false;
   }
   const rec = game.move(from, to, promo);
-  if (!rec) { board.setPosition(game.fen()); return; }
+  if (!rec) { void board.setPosition(game.fen(), true); return; }
   await playedMove(rec, !dropped);
 }
 
@@ -98,11 +169,25 @@ async function playedMove(rec: MoveRecord, animate: boolean, remote = false): Pr
   stopGhost();
   cardsEl.textContent = '';
   board.setEffects([]);
-  await board.animateMove({ from: rec.from, to: rec.to, castle: rec.castle, enPassant: rec.enPassant }, rec.fenAfter, animate);
+  const anim = board.animateMove({ from: rec.from, to: rec.to, castle: rec.castle, enPassant: rec.enPassant }, rec.fenAfter, animate);
+  // Som quando a peça pousa
+  window.setTimeout(() => playMoveSound(rec), animate ? 200 : 0);
+  await anim;
   busy = false;
   refresh();
   void runAnalysis();
   void maybeEngine();
+  if (premove && humanTurn()) await tryPremove();
+  else if (premove && !premoveMode()) setPremove(null);
+}
+
+function moveSoundOf(rec: MoveRecord): MoveSound {
+  return rec.check ? 'check' : rec.promotion ? 'promote' : rec.castle ? 'castle' : rec.captured ? 'capture' : 'move';
+}
+
+function playMoveSound(rec: MoveRecord): void {
+  playSound(moveSoundOf(rec), deck.sound);
+  if (game.status().over && game.history().at(-1) === rec) window.setTimeout(() => playSound('end', deck.sound), 260);
 }
 
 async function maybeEngine(): Promise<void> {
@@ -139,6 +224,8 @@ function showPly(k: number): void {
   k = Math.max(0, Math.min(k, hist.length));
   if (k === hist.length) { goLive(); return; }
   if (busy) return;
+  const cur = viewPly ?? hist.length;
+  if (k !== cur) playSound(moveSoundOf(hist[Math.max(k, cur) - 1]), deck.sound);
   viewPly = k;
   stopGhost();
   window.clearTimeout(focusTimer);
@@ -146,7 +233,7 @@ function showPly(k: number): void {
   const fen = k === 0 ? game.initialFen() : hist[k - 1].fenAfter;
   board.setEffects([]);
   board.setHanging([]);
-  board.setPosition(fen);
+  void board.setPosition(fen, true);
   board.setLastMove(k ? hist[k - 1].from : null, k ? hist[k - 1].to : null);
   board.setCheck(kingSquareInCheck(fen));
   markMoves();
@@ -158,9 +245,11 @@ function showPly(k: number): void {
 
 function goLive(): void {
   if (viewPly === null) return;
+  const h = game.history();
+  if (h.length) playSound(moveSoundOf(h[h.length - 1]), deck.sound);
   viewPly = null;
   viewEl.style.display = 'none';
-  board.setPosition(game.fen());
+  void board.setPosition(game.fen(), true);
   refresh();
 }
 
@@ -266,7 +355,7 @@ function useCard(r: TacticReport): void {
     if (!ghost) return;
     board.showGhost(fens[ghost.step], game.fen());
     ghost.step++;
-    ghost.timer = window.setTimeout(ghost.step < fens.length ? tick : () => stopGhost(), ghost.step < fens.length ? 900 : 1800);
+    ghost.timer = window.setTimeout(ghost.step < fens.length ? tick : () => stopGhost(), ghost.step < fens.length ? 1100 : 2000);
   };
   tick();
 }
@@ -322,25 +411,30 @@ function renderCards(): void {
   const off = () => deck.update([]);
   if (game.status().over) { off(); return; }
   if (mode === 'off') { off(); cardsEl.textContent = t('off'); return; }
-  // Só mostra as cartas a quem está jogando (no modo contra o computador, na vez do humano)
-  if (!humanTurn()) { off(); cardsEl.textContent = online() ? (getLang() === 'en' ? "Friend's turn" : 'Vez do amigo') : ''; return; }
+  // A mesma análise vale para os dois jogadores: o que é ataque de um aparece como ameaça para o outro.
+  // As cores seguem quem está olhando a tela (no mesmo aparelho, quem está na vez).
   const fresh = analysis && analysisFen === game.fen() ? analysis : null;
-  const me = game.turn();
+  const me = viewerColor();
   const active: ActiveCard[] = [];
   const states = staticThemes(game.fen());
   const sideOf = (c: string) => (c === me ? 'attack' : 'defense');
   const NAMED: string[] = ['removeDefender', 'discoveredAttack', 'discoveredCheck', 'trappedPiece', 'skewer', 'fork', 'pin'];
   if (fresh) {
-    for (const r of [fresh.attack, fresh.defense]) {
+    for (const r of [fresh.attack, fresh.defense, ...(fresh.extra ?? [])]) {
       if (!r) continue;
+      const side = sideOf(r.color);
       for (const th of r.themes) {
         // "Golpe tático" genérico cujo primeiro lance age sobre uma situação do tabuleiro ganha o nome dela
         if (th.id === 'tactic' && r.line[0]) {
           const from = r.line[0].slice(0, 2), to = r.line[0].slice(2, 4);
-          const h = states.find((x) => NAMED.includes(x.id) && sideOf(x.color) === r.side && (x.key === from || x.key === to));
-          if (h) { active.push({ id: h.id, side: r.side, report: r, theme: { key: h.key, targets: h.targets }, kind: 'tactic' }); continue; }
+          const h = states.find((x) => NAMED.includes(x.id) && x.color === r.color && (x.key === from || x.key === to));
+          if (h) {
+            if (!active.some((a) => a.id === h.id && a.side === side && a.kind === 'tactic')) active.push({ id: h.id, side, report: r, theme: { key: h.key, targets: h.targets }, kind: 'tactic' });
+            continue;
+          }
         }
-        active.push({ id: th.id, side: r.side, report: r, theme: th, kind: 'tactic' });
+        if (active.some((a) => a.id === th.id && a.side === side && a.kind === 'tactic')) continue;
+        active.push({ id: th.id, side, report: r, theme: th, kind: 'tactic' });
       }
     }
   }
@@ -361,14 +455,15 @@ function renderCards(): void {
     let sub: string;
     if (r) {
       sub = mode === 'beginner'
-        ? `${cardHint(a.id)} ${lineSan(a.side === 'attack' ? game.fen() : flipTurn(game.fen()), r.line)} · ${t('tapToSee')}`
+        ? `${cardHint(a.id)} ${lineSan(r.side === 'attack' ? game.fen() : flipTurn(game.fen()), r.line)} · ${t('tapToSee')}`
         : cardHint(a.id);
     } else {
       sub = `${a.side === 'attack' ? t('yourChance') : t('watchOut')}: ${mode === 'beginner' ? describeState(a.id, a.theme.key, a.theme.targets, bmap) : cardHint(a.id)}`;
     }
     if (mode === 'beginner') allFx.push({ id: a.id, side: a.side, key: a.theme.key, targets: a.theme.targets, kind: a.kind });
     el.innerHTML = `<div class="cimg">${cardFace(a.id, r?.mateIn)}</div><div class="txt"><div class="tag"></div><div class="t"></div><div class="s"></div></div>`;
-    (el.querySelector('.tag') as HTMLElement).textContent = a.kind === 'state' ? t('onBoard') : a.side === 'attack' ? t('yourTactic') : t('threat');
+    (el.querySelector('.tag') as HTMLElement).textContent = a.kind === 'state' ? t('onBoard')
+      : a.side === 'defense' ? t('threat') : r?.side === 'attack' ? t('yourTactic') : t('yourChance');
     (el.querySelector('.t') as HTMLElement).textContent = cardName(a.id, r?.mateIn);
     (el.querySelector('.s') as HTMLElement).textContent = sub;
     el.onclick = () => { deck.select(a.id); if (r) useCard(r); else focusEffect(a); };
@@ -388,6 +483,7 @@ function renderCards(): void {
 // ------------------------------------------------------------ controles
 
 function resetView(): void {
+  if (premove) setPremove(null);
   viewPly = null;
   viewEl.style.display = 'none';
 }
@@ -579,7 +675,7 @@ $('undo').onclick = () => {
   resetView();
   game.undo();
   if (cpuSide() === game.turn()) game.undo();
-  board.setPosition(game.fen());
+  void board.setPosition(game.fen(), true);
   board.clearSelection();
   refresh();
   void runAnalysis();
@@ -618,6 +714,7 @@ window.addEventListener('keydown', (e) => {
 (window as unknown as Record<string, unknown>).__deckmate = {
   game: () => game,
   board,
+  premove: () => premove,
   busy: () => busy || thinking || board.isAnimating(),
   online: () => ({ role: room?.role ?? null, code: room?.code ?? null, connected: !!room?.connected, myColor, status: netStatus }),
   analysis: () => (analysisFen === game.fen() ? analysis : null),

@@ -1,6 +1,6 @@
 import { Position, moveToUci } from '../core/board';
 import { Searcher } from './search';
-import { analyze, type AnalysisResult } from '../tactics/analyze';
+import { analyze, carryFrom, type AnalysisResult, type Carry } from '../tactics/analyze';
 
 export interface EngineRequest {
   id: number;
@@ -30,11 +30,29 @@ export interface TacticsResponse {
 
 const searcher = new Searcher();
 
+// Análises já feitas, para levar as táticas de uma posição à seguinte (os dois jogadores veem a mesma coisa)
+const cache = new Map<string, AnalysisResult>();
+function tactics(startFen: string, moves: string[], depthLeft = 1): AnalysisResult {
+  const key = startFen + '|' + moves.join(' ');
+  const hit = cache.get(key);
+  if (hit) return hit;
+  let carry: Carry | undefined;
+  if (moves.length && depthLeft > 0) carry = carryFrom(tactics(startFen, moves.slice(0, -1), depthLeft - 1));
+  else if (moves.length) {
+    const prev = cache.get(startFen + '|' + moves.slice(0, -1).join(' '));
+    if (prev) carry = carryFrom(prev);
+  }
+  const r = analyze(startFen, moves, {}, carry);
+  if (cache.size > 400) cache.delete(cache.keys().next().value as string);
+  cache.set(key, r);
+  return r;
+}
+
 self.onmessage = (e: MessageEvent<EngineRequest>) => {
   const req = e.data;
   const t0 = performance.now();
   if (req.kind === 'tactics') {
-    const result = analyze(req.startFen, req.moves);
+    const result = tactics(req.startFen, req.moves);
     const res: TacticsResponse = { id: req.id, result, ms: Math.round(performance.now() - t0) };
     (self as unknown as Worker).postMessage(res);
     return;

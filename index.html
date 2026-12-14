@@ -3,67 +3,280 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#1d2124" />
+    <meta name="theme-color" content="#11151a" />
     <title>Deckmate</title>
-    <style>:root{--bg:#1d2124;--panel:#262b2f;--panel2:#2f353a;--text:#e8edf1;--muted:#9aa7b1;--gold:#e0b84a;--red:#e0605a}*{box-sizing:border-box}html,body{background:var(--bg);height:100%;color:var(--text);margin:0;font:14px/1.4 Segoe UI,system-ui,sans-serif}#app{justify-content:center;align-items:flex-start;gap:16px;height:100%;padding:12px;display:flex}#boardWrap{aspect-ratio:1;flex:none;width:min(100vh - 24px,100vw - 600px);position:relative}#deckWrap{flex:none;width:200px;height:min(100vh - 24px,100vw - 600px)}#board{border-radius:6px;position:absolute;inset:0;overflow:hidden}aside{flex-direction:column;gap:10px;width:340px;max-height:calc(100vh - 24px);display:flex}.box{background:var(--panel);border-radius:8px;padding:10px 12px}h1{letter-spacing:.5px;margin:0;font-size:20px}h1 span{color:var(--gold)}#status{min-height:22px;font-size:15px;font-weight:600}.row{flex-wrap:wrap;align-items:center;gap:6px;display:flex}button,select{font:inherit;background:var(--panel2);color:var(--text);cursor:pointer;border:1px solid #3c444a;border-radius:6px;padding:6px 10px}button:hover{background:#3a4248}label{color:var(--muted)}#cards{min-height:26px;color:var(--muted);flex-direction:column;gap:6px;display:flex}.card{color:var(--text);cursor:pointer;background:linear-gradient(135deg,#2c2a24,#1f2226);border-radius:10px;grid-template-columns:96px 1fr;align-items:center;gap:12px;padding:8px;transition:transform .2s;animation:.45s cubic-bezier(.2,.9,.3,1.25) both cardIn;display:grid}.card:hover{transform:translateY(-2px)}.card.sel{outline-offset:-2px;background:linear-gradient(135deg,#3a3628,#262a2f);outline:2px solid #fff}.card .cimg{border-radius:8px}.card.attack .cimg{box-shadow:0 0 0 2px #ffd25a,0 0 18px 2px #ffbe3299}.card.defense .cimg{box-shadow:0 0 0 2px #ff5a4e,0 0 18px 2px #ff463c99}.card.state .cimg{filter:brightness(.85)}.card .cf-shine{opacity:1;animation:3.2s ease-in-out .4s infinite dkShine}.card.state .cf-shine{opacity:0;animation:none}.card .tag{letter-spacing:.6px;text-transform:uppercase;border-radius:6px;margin-bottom:4px;padding:2px 7px;font-size:10px;font-weight:700;display:inline-block}.card.attack .tag{color:#2a1d05;background:#ffd25a}.card.defense .tag{color:#2a0806;background:#ff5a4e}.card .t{color:#f3e6c8;margin-bottom:4px;font:700 17px/1.2 Georgia,Times New Roman,serif}.card .s{opacity:.9;font-size:12.5px}@keyframes cardIn{0%{opacity:0;transform:translate(14px)}to{opacity:1;transform:none}}#moves{flex:1;min-height:80px;font-family:ui-monospace,Consolas,monospace;font-size:13px;overflow:auto}#moves .mv{grid-template-columns:34px 1fr 1fr;padding:1px 4px;display:grid}#moves .mv:nth-child(odd){background:#2b3135}#moves .n{color:var(--muted)}#moves .san{cursor:pointer;border-radius:4px;justify-self:start;padding:0 4px}#moves .san:hover{background:#3a4248}#moves .san.cur{background:var(--gold);color:#1d1606;font-weight:700}.nav{flex-wrap:nowrap}.nav button{flex:1;padding:6px 0;font-size:16px}#viewing{z-index:6;color:#ffd25a;white-space:nowrap;cursor:pointer;background:#14181ce0;border-radius:18px;padding:6px 14px;font-size:13px;font-weight:600;display:none;position:absolute;top:10px;left:50%;transform:translate(-50%);box-shadow:0 2px 10px #0006}#promo{z-index:5;background:#0a0e128c;justify-content:center;align-items:center;display:none;position:absolute;inset:0}#promo.show{display:flex}#promo .pick{background:var(--panel);border-radius:10px;gap:8px;padding:12px;display:flex}#promo button{width:64px;height:64px;padding:0;font-size:34px}.note{color:var(--muted);font-size:12px}#roomLink{min-width:0;font:inherit;color:var(--text);background:#1b1f22;border:1px solid #3c444a;border-radius:6px;flex:1;padding:6px 8px;font-size:12px}#onlineStatus{color:var(--muted)}#clockBox{flex-direction:column;gap:6px;display:flex}.clk{color:var(--muted);background:#1b1f22;border-radius:6px;justify-content:space-between;align-items:center;padding:6px 12px;transition:background .2s,color .2s;display:flex}.clk .time{letter-spacing:1px;font:700 26px/1.1 ui-monospace,Consolas,monospace}.clk.on{color:#1d2124;background:#e8edf1}.clk.low .time{color:#ff5a4e}.clk.on.low{background:#ffe1de}.clk.on.low .time{color:#c0221a}@media (width>=1440px){#boardWrap{width:min(100vh - 24px,100vw - 760px)}#deckWrap{width:360px;height:min(100vh - 24px,100vw - 760px)}#deck{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 10px}}@media (width<=820px){#app{flex-direction:column;align-items:center;gap:8px;height:auto;padding:6px}#boardWrap{width:min(100vw - 12px,100vh - 230px);min-width:280px}#deckWrap{order:2;width:min(100vw - 12px,560px);height:auto}aside{order:3;width:min(100vw - 12px,560px);max-height:none}#moves{max-height:140px}}</style>
-    <script type="module" crossorigin src="./assets/main-CtXXA6Ij.js"></script>
+    <script type="module" crossorigin src="./assets/main-BMnEt1dz.js"></script>
     <link rel="modulepreload" crossorigin href="./assets/cards-BAum1AhZ.js">
+    <link rel="stylesheet" crossorigin href="./assets/main-WiLCCkP8.css">
   </head>
   <body>
     <div id="app">
-      <div id="deckWrap"><div id="deck" aria-label="Cartas de tática"></div></div>
-      <div id="boardWrap">
-        <div id="board" aria-label="Tabuleiro"></div>
-        <div id="viewing" role="button" tabindex="0"></div>
-        <div id="promo" role="dialog" aria-label="Escolha a promoção">
-          <div class="pick">
-            <button data-p="q" title="Dama">&#9819;</button>
-            <button data-p="r" title="Torre">&#9820;</button>
-            <button data-p="b" title="Bispo">&#9821;</button>
-            <button data-p="n" title="Cavalo">&#9822;</button>
+      <!-- Esquerda: Palco exclusivo para Cartas Ativas no momento -->
+      <section id="stageCol" aria-label="Cartas ativas">
+        <div class="col-head">
+          <div class="col-head-l">
+            <span class="col-title" id="stageTitle">Cartas Ativas</span>
+            <span class="pill-count" id="activeCount">0</span>
+          </div>
+          <button type="button" class="deck-pill-btn" id="openDeckStage">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="12" height="16" rx="2"/><path d="M9 2h10a2 2 0 0 1 2 2v14"/></svg>
+            <span id="openDeckLabel">Baralho</span>
+            <span class="dp-num" id="deckMasteryPill">0/14</span>
+          </button>
+        </div>
+        <div id="stageWrap">
+          <div id="cards"></div>
+        </div>
+      </section>
+
+      <!-- Centro: Barras de jogadores (material + peças capturadas + relógio) e Tabuleiro -->
+      <main id="centerCol">
+        <div class="pbar" id="barTop">
+          <div class="pbar-main">
+            <div class="pbar-row1">
+              <span class="pbar-dot b" id="dotTop"></span>
+              <span class="pbar-name" id="nameTop">Pretas</span>
+            </div>
+            <div class="pbar-mat" id="matTop">
+              <div class="cap-tray" id="capsTop"></div>
+              <span class="pbar-adv" id="advTop" style="display:none"></span>
+            </div>
+          </div>
+          <div class="clk" id="clkTop"><span class="who"></span><span class="time">10:00</span></div>
+        </div>
+
+        <div id="boardFrame">
+          <div id="boardWrap">
+            <div id="board" aria-label="Tabuleiro"></div>
+            <div id="toast" role="status" aria-live="polite">
+              <div class="toast-main">
+                <span class="ti">&#9889;</span>
+                <span id="toastText"></span>
+                <span class="toast-pts" id="toastPts"></span>
+              </div>
+              <div class="toast-sub" id="toastSub"></div>
+            </div>
+            <div id="viewing" role="button" tabindex="0"></div>
+            <div id="promo" role="dialog" aria-label="Escolha a promoção">
+              <div class="pick-wrap">
+                <div class="pick-title" id="promoTitle">Escolha a peça de promoção</div>
+                <div class="pick">
+                  <button data-p="q" title="Dama"></button>
+                  <button data-p="r" title="Torre"></button>
+                  <button data-p="b" title="Bispo"></button>
+                  <button data-p="n" title="Cavalo"></button>
+                </div>
+              </div>
+            </div>
+            <div id="gameOver" role="dialog" aria-label="Fim de partida">
+              <div class="go-card">
+                <div class="go-crown">&#9813;</div>
+                <div class="go-title" id="goTitle">Fim de partida</div>
+                <div class="go-sub" id="goSub"></div>
+                <div class="go-summary" id="goSummary"></div>
+                <div class="go-actions">
+                  <button class="primary" id="goRematch">Nova partida</button>
+                  <button id="goReview">Rever tabuleiro</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="pbar" id="barBot">
+          <div class="pbar-main">
+            <div class="pbar-row1">
+              <span class="pbar-dot w" id="dotBot"></span>
+              <span class="pbar-name" id="nameBot">Brancas</span>
+            </div>
+            <div class="pbar-mat" id="matBot">
+              <div class="cap-tray" id="capsBot"></div>
+              <span class="pbar-adv" id="advBot" style="display:none"></span>
+            </div>
+          </div>
+          <div class="clk" id="clkBot"><span class="who"></span><span class="time">10:00</span></div>
+        </div>
+      </main>
+
+      <!-- Direita: Comando, Gamificação e Histórico de Lances -->
+      <aside>
+        <div class="box brand-box">
+          <div class="brand-top">
+            <h1>Deck<span>mate</span></h1>
+            <div class="icon-bar">
+              <button class="icon-btn" id="openDeck" title="Baralho Tático" aria-label="Baralho Tático">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="12" height="16" rx="2"/><path d="M9 2h10a2 2 0 0 1 2 2v14"/></svg>
+              </button>
+              <button class="icon-btn" id="sound" title="Som ligado" aria-label="Som"></button>
+              <button class="icon-btn" id="openSettings" title="Configurações" aria-label="Configurações">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              </button>
+              <button class="icon-btn" id="openHelp" title="Como jogar" aria-label="Como jogar">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+              </button>
+            </div>
+          </div>
+          <div id="status"><span class="st-dot"></span><span id="statusText"></span></div>
+        </div>
+
+        <div class="box">
+          <div class="ctrl-grid">
+            <button id="new" class="primary">Novo jogo</button>
+            <button id="undo">Desfazer</button>
+            <button id="flip">Girar</button>
+            <button id="resign" class="danger">Desistir</button>
+          </div>
+          <div class="quick-strip">
+            <div class="qfield" id="lvlLabel">
+              <label for="lvl" id="lblLvl">Nível</label>
+              <select id="lvl">
+                <option value="easy">Fácil</option>
+                <option value="medium" selected>Médio</option>
+                <option value="hard">Difícil</option>
+              </select>
+            </div>
+            <div class="qfield">
+              <label for="hint" id="lblHint">Dicas</label>
+              <select id="hint">
+                <option value="beginner" selected>Iniciante</option>
+                <option value="advanced">Avançado</option>
+                <option value="off">Desligado</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- Painel de Pontuação Tática, Patente e Combo -->
+        <div class="box score-box" id="scoreBox">
+          <div class="rank-row">
+            <div class="rank-left">
+              <span class="rank-ico" id="rankIco">&#9823;</span>
+              <div>
+                <div class="rank-name" id="rankName">Aprendiz</div>
+                <div class="rank-xp" id="rankXp">0 / 500 XP</div>
+              </div>
+            </div>
+            <div class="streak-pill" id="streakPill" style="display:none"></div>
+          </div>
+          <div class="xp-track"><div class="xp-fill" id="xpFill" style="width:0%"></div></div>
+          <div class="score-grid">
+            <div class="sstat">
+              <span class="sstat-v gold" id="matchPtsVal">0</span>
+              <span class="sstat-l" id="lblMatchPts">Partida</span>
+            </div>
+            <div class="sstat">
+              <span class="sstat-v" id="matchCountVal">0</span>
+              <span class="sstat-l" id="lblMatchCount">Táticas</span>
+            </div>
+            <button type="button" class="sstat sstat-btn" id="openDeckStat">
+              <span class="sstat-v" id="collVal">0/14</span>
+              <span class="sstat-l" id="lblColl">Coleção</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="box" id="onlineBox" style="display:none">
+          <div id="onlineStatus"></div>
+          <div class="row" style="margin-top:8px"><button id="createRoom" class="primary">Criar sala</button></div>
+          <div class="row" id="linkRow" style="display:none; margin-top:8px"><input id="roomLink" readonly /><button id="copyLink">Copiar</button></div>
+        </div>
+
+        <div class="box moves-box">
+          <div id="moves"></div>
+          <div class="nav">
+            <button id="navFirst" title="Início (seta para cima)" aria-label="Início">&#9198;</button>
+            <button id="navPrev" title="Lance anterior (seta para a esquerda)" aria-label="Lance anterior">&#9664;</button>
+            <button id="navNext" title="Próximo lance (seta para a direita)" aria-label="Próximo lance">&#9654;</button>
+            <button id="navLast" title="Posição atual (seta para baixo)" aria-label="Posição atual">&#9197;</button>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- Modal: Baralho Tático Completo (14 cartas + informações detalhadas) -->
+    <div class="modal-bg" id="deckModal" role="dialog" aria-modal="true" aria-labelledby="deckModalTitle">
+      <div class="modal modal-wide">
+        <div class="modal-head">
+          <div>
+            <div class="dm-title-row">
+              <h2 id="deckModalTitle">Baralho Tático</h2>
+              <span class="pill-count lit" id="deckModalMastery">0 / 14 dominadas</span>
+            </div>
+            <div class="dm-sub" id="deckModalSub">Clique em qualquer carta para aprender como reconhecer a tática e ver sua pontuação.</div>
+          </div>
+          <button id="closeDeck" aria-label="Fechar">&#10005;</button>
+        </div>
+        <div class="comp-layout">
+          <div class="comp-grid" id="deck"></div>
+          <div class="comp-detail" id="deckDetail"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: Configurações -->
+    <div class="modal-bg" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="modal">
+        <div class="modal-head">
+          <h2 id="settingsTitle">Configurações</h2>
+          <button id="closeSettings" aria-label="Fechar">&#10005;</button>
+        </div>
+        <div class="modal-grid">
+          <div class="mfield">
+            <label for="opp" id="lblOpp">Adversário</label>
+            <select id="opp">
+              <option value="cpu-b" selected>Computador (você de brancas)</option>
+              <option value="cpu-w">Computador (você de pretas)</option>
+              <option value="human">Dois jogadores (local)</option>
+              <option value="online">Online (amigo por link)</option>
+            </select>
+          </div>
+          <div class="mfield">
+            <label for="tc" id="lblTc">Tempo</label>
+            <select id="tc"></select>
+          </div>
+          <div class="mfield">
+            <label for="defense" id="lblDefense">Cartas de defesa</label>
+            <select id="defense">
+              <option value="off">Proibidas (só seus ataques)</option>
+              <option value="on">Permitidas (ver ameaças)</option>
+            </select>
+          </div>
+          <div class="mfield">
+            <label for="fxMode" id="lblFx">Efeitos visuais</label>
+            <select id="fxMode">
+              <option value="full" selected>Completos</option>
+              <option value="subtle">Sutis (menos brilho)</option>
+            </select>
+          </div>
+          <div class="mfield">
+            <label for="volRange" id="lblVol">Volume</label>
+            <div class="vol-row">
+              <input id="volRange" type="range" min="0" max="100" step="5" value="78" />
+              <span class="vol-val" id="volVal">78%</span>
+            </div>
+          </div>
+          <div class="mfield">
+            <label for="lang" id="lblLang">Idioma</label>
+            <select id="lang">
+              <option value="pt">Português</option>
+              <option value="en">English</option>
+            </select>
           </div>
         </div>
       </div>
-      <aside>
-        <div class="box">
-          <h1>Deck<span>mate</span></h1>
-          <div id="status"></div>
-        </div>
-        <div class="box" id="clockBox" style="display:none">
-          <div class="clk" id="clkTop"><span class="who"></span><span class="time"></span></div>
-          <div class="clk" id="clkBot"><span class="who"></span><span class="time"></span></div>
-        </div>
-        <div class="box row">
-          <button id="new">Novo jogo</button>
-          <button id="undo">Desfazer</button>
-          <button id="flip">Girar</button>
-          <button id="resign">Desistir</button>
-          <button id="sound">Som: ligado</button>
-        </div>
-        <div class="box row">
-          <label>Adversário <select id="opp"><option value="cpu-b" selected>Computador (você de brancas)</option><option value="cpu-w">Computador (você de pretas)</option><option value="human">Dois jogadores (mesmo aparelho)</option><option value="online">Online (amigo por link)</option></select></label>
-          <label id="lvlLabel">Nível <select id="lvl"><option value="easy">Fácil</option><option value="medium" selected>Médio</option><option value="hard">Difícil</option></select></label>
-          <label>Dicas <select id="hint"><option value="beginner" selected>Iniciante</option><option value="advanced">Avançado</option><option value="off">Desligado</option></select></label>
-          <label>Tempo <select id="tc"></select></label>
-          <label>Defesa <select id="defense"><option value="off">Cartas de defesa proibidas</option><option value="on">Cartas de defesa permitidas</option></select></label>
-          <label>Cartas <select id="lang"><option value="pt">Português</option><option value="en">English</option></select></label>
-        </div>
-        <div class="box" id="onlineBox" style="display:none">
-          <div id="onlineStatus"></div>
-          <div class="row" style="margin-top:8px"><button id="createRoom">Criar sala</button></div>
-          <div class="row" id="linkRow" style="display:none; margin-top:8px"><input id="roomLink" readonly /><button id="copyLink">Copiar</button></div>
-        </div>
-        <div class="box"><div id="cards"></div></div>
-        <div class="box" id="moves"></div>
-        <div class="box row nav">
-          <button id="navFirst" title="Início (seta para cima)" aria-label="Início">&#9198;</button>
-          <button id="navPrev" title="Lance anterior (seta para a esquerda)" aria-label="Lance anterior">&#9664;</button>
-          <button id="navNext" title="Próximo lance (seta para a direita)" aria-label="Próximo lance">&#9654;</button>
-          <button id="navLast" title="Posição atual (seta para baixo)" aria-label="Posição atual">&#9197;</button>
-        </div>
-        <div class="note">Cartas douradas: sua tática. Vermelhas: ameaça do adversário (só com "Cartas de defesa permitidas"; o padrão mostra só os ataques de cada jogador). Iniciante: a peça que começa uma tática sua brilha em dourado; toque nela (ou na carta) para ver só aquela tática, com a linha em peças fantasmas; toque de novo na carta para esconder. Nível do computador: Fácil e Médio erram às vezes e deixam táticas para você; Difícil quase nunca deixa. Avançado: só as cartas acendem. Casa avermelhada: peça pendurada. Botão direito: clique marca a casa, arraste para desenhar seta (Shift, Alt e Ctrl mudam a cor); clique esquerdo limpa. Setas do teclado, botões abaixo da lista ou clique num lance: rever lances anteriores, só para consulta (tocar no tabuleiro volta ao jogo). Premove: na vez do adversário, marque o seu próximo lance (casas vermelhas); ele sai sozinho se for legal. Botão direito ou um clique cancela.</div>
-        <div class="note">Peças: conjunto "cburnett" de Colin M.L. Burnett, licença GPLv2+.</div>
-      </aside>
     </div>
+
+    <!-- Modal: Ajuda -->
+    <div class="modal-bg" id="helpModal" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+      <div class="modal">
+        <div class="modal-head">
+          <h2 id="helpTitle">Como jogar Deckmate</h2>
+          <button id="closeHelp" aria-label="Fechar">&#10005;</button>
+        </div>
+        <div class="help-list" id="helpBody"></div>
+        <div class="credit-note">Peças: conjunto "cburnett" de Colin M.L. Burnett (GPLv2+).</div>
+      </div>
+    </div>
+
   </body>
 </html>

@@ -1,39 +1,58 @@
+import './style.css';
 import type { Square } from 'chess.js';
 import { Chess } from 'chess.js';
 import { Game, type PromotionPiece, type MoveRecord } from '../game/game';
 import { EngineClient } from '../engine/client';
 import type { BotLevel } from '../engine/engine.worker';
-import { Board2D, type Target, type Effect } from '../board2d/Board2D';
+import { Board2D, type Target, type Effect, type FxIntensity } from '../board2d/Board2D';
+import { pieceSvg } from '../board2d/pieces2d';
 import type { AnalysisResult, TacticReport } from '../tactics/analyze';
+import type { TacticId } from '../tactics/cards';
 import { hangingSquares } from '../tactics/see';
-import { Deck, cardFace, type ActiveCard } from './deck';
-import { playSound, type MoveSound } from './sounds';
+import { DeckCompendium, cardFace, attachCardTilt, type ActiveCard } from './deck';
+import { playSound, getVolume, setVolume, type MoveSound } from './sounds';
 import { ChessClock, TIME_CONTROLS, tcById, fmtClock } from './clock';
 import { staticThemes } from '../tactics/static';
-import { getLang, setLang, cardName, cardHint, describeState, t, type Lang } from './i18n';
+import { getLang, setLang, cardName, cardHint, describeState, tacticExecutedLabel, t, type Lang } from './i18n';
 import { OnlineRoom, newRoomCode, type Color, type NetMsg, type NetStatus } from '../net/online';
+import { Progression, TACTIC_META, rankFor, type RewardBreakdown } from './progression';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const statusEl = $('status');
+const statusTextEl = $('statusText');
 const movesEl = $('moves');
 const cardsEl = $('cards');
 const oppEl = $<HTMLSelectElement>('opp');
 const hintEl = $<HTMLSelectElement>('hint');
 const promoEl = $('promo');
+const toastEl = $('toast');
+const toastTextEl = $('toastText');
+const toastPtsEl = $('toastPts');
+const toastSubEl = $('toastSub');
+const gameOverEl = $('gameOver');
+const activeCountEl = $('activeCount');
+const scoreBoxEl = $('scoreBox');
 
 const ENGINE_DEPTH = 4;
-/** Nível do computador: Fácil e Médio erram às vezes e deixam táticas para o jogador. */
-const lvlEl = document.getElementById('lvl') as HTMLSelectElement;
+const lvlEl = $<HTMLSelectElement>('lvl');
 lvlEl.value = localStorage.getItem('deckmate-nivel') ?? 'medium';
 lvlEl.onchange = () => localStorage.setItem('deckmate-nivel', lvlEl.value);
 
+const prog = new Progression();
 let game = new Game();
 const engine = new EngineClient();
-let busy = false; // animando ou motor pensando
+let busy = false;
 let thinking = false;
 let analysis: AnalysisResult | null = null;
 let analysisFen = '';
 let analysisSeq = 0;
+let gameOverDismissed = false;
+let toastTimer = 0;
+let peekedFen = '';
+let peekTimer = 0;
+
+/** Lances iniciais das táticas de ataque ativas na posição atual (para pontuar e celebrar). */
+let activeAttackMoves = new Map<string, { id: TacticId; mateIn?: number | null }>();
 
 // ------------------------------------------------------------ online
 let room: OnlineRoom | null = null;
@@ -42,7 +61,6 @@ let hostColor: Color = 'w';
 const online = () => oppEl.value === 'online';
 
 const cpuSide = (): 'w' | 'b' | null => (oppEl.value === 'cpu-b' ? 'b' : oppEl.value === 'cpu-w' ? 'w' : null);
-/** Cor de quem olha a tela: online, a sua; contra o computador, a do humano; no mesmo aparelho, quem joga. */
 const viewerColor = (): 'w' | 'b' => {
   if (online()) return myColor;
   const cpu = cpuSide();
@@ -56,7 +74,6 @@ const humanTurn = () => {
 };
 
 // ------------------------------------------------------------ premove
-/** Pode marcar premove: é a vez do adversário (computador ou amigo online) e a partida está em andamento. */
 const premoveMode = () => {
   if (game.status().over || viewPly !== null) return false;
   if (online()) return !!room?.connected && game.turn() !== myColor;
@@ -65,7 +82,6 @@ const premoveMode = () => {
 };
 let premove: { from: string; to: string } | null = null;
 
-/** Lances possíveis da peça na posição atual, como se fosse a vez dela (mais as capturas de peão). */
 function premoveTargets(from: string): Target[] {
   const me = viewerColor();
   const p = game.fen().split(' ');
@@ -94,7 +110,6 @@ function setPremove(p: { from: string; to: string } | null): void {
   board.setPremove(p ? p.from : null, p ? p.to : null);
 }
 
-/** Na sua vez, executa o premove se ele for legal; senão o descarta. */
 async function tryPremove(): Promise<void> {
   if (!premove || !humanTurn() || busy) return;
   const { from, to } = premove;
@@ -105,10 +120,10 @@ async function tryPremove(): Promise<void> {
 
 const board = new Board2D($('board'), {
   canSelect(sq) {
-    if (viewPly !== null) { goLive(); return false; } // consultando: o primeiro toque volta ao jogo
+    if (viewPly !== null) { goLive(); return false; }
     if (premoveMode()) {
       const p = new Chess(game.fen()).get(sq as Square);
-      if (premove) setPremove(null); // um toque novo troca ou cancela o premove
+      if (premove) setPremove(null);
       return !!p && p.color === viewerColor();
     }
     if (busy || !humanTurn()) return false;
@@ -136,13 +151,80 @@ const board = new Board2D($('board'), {
   },
 });
 
-function choosePromotion(): Promise<PromotionPiece> {
+const fxModeEl = $<HTMLSelectElement>('fxMode');
+const savedFx: FxIntensity = localStorage.getItem('deckmate-fx') === 'subtle' ? 'subtle' : 'full';
+fxModeEl.value = savedFx;
+board.setIntensity(savedFx);
+fxModeEl.onchange = () => {
+  const v = (fxModeEl.value === 'subtle' ? 'subtle' : 'full') as FxIntensity;
+  localStorage.setItem('deckmate-fx', v);
+  board.setIntensity(v);
+};
+
+// ------------------------------------------------------------ gamificação / HUD de pontuação
+
+function paintScoreHud(pulse = false): void {
+  const { current, next, progress } = rankFor(prog.profile.xp);
+  const en = getLang() === 'en';
+  $('rankIco').textContent = current.icon;
+  $('rankName').textContent = en ? current.en : current.pt;
+  $('rankXp').textContent = next
+    ? `${prog.profile.xp.toLocaleString()} / ${next.minXp.toLocaleString()} XP`
+    : `${prog.profile.xp.toLocaleString()} XP · MAX`;
+  $('xpFill').style.width = `${Math.round(progress * 100)}%`;
+
+  $('matchPtsVal').textContent = prog.match.points > 0 ? `+${prog.match.points}` : '0';
+  $('matchCountVal').textContent = String(prog.match.executed);
+  const unlocked = prog.unlockedCount();
+  $('collVal').textContent = `${unlocked}/14`;
+  $('deckMasteryPill').textContent = `${unlocked}/14`;
+  $('deckModalMastery').textContent = `${unlocked} / 14 ${t('mastered')}`;
+
+  const streakEl = $('streakPill');
+  if (prog.match.streak >= 2) {
+    streakEl.textContent = `🔥 ${prog.match.streak}×`;
+    streakEl.style.display = '';
+  } else {
+    streakEl.style.display = 'none';
+  }
+
+  if (pulse) {
+    scoreBoxEl.classList.remove('pop');
+    void scoreBoxEl.offsetWidth;
+    scoreBoxEl.classList.add('pop');
+    window.setTimeout(() => scoreBoxEl.classList.remove('pop'), 900);
+  }
+}
+
+function showRewardToast(id: TacticId, mateIn: number | null | undefined, r: RewardBreakdown): void {
+  window.clearTimeout(toastTimer);
+  toastTextEl.textContent = tacticExecutedLabel(id, mateIn);
+  toastPtsEl.textContent = `+${r.total} pts`;
+  const tags: string[] = [];
+  if (r.advancedBonus) tags.push(t('bonusAdvanced'));
+  else if (r.sharpEyeBonus) tags.push(t('bonusSharpEye'));
+  if (r.streak >= 2) tags.push(`${t('bonusCombo')} ×${r.comboMult}`);
+  if (r.firstDiscovery) tags.push(`★ ${t('bonusFirst')}`);
+  if (r.leveledUp) tags.push(`👑 ${t('rankUp')}: ${getLang() === 'en' ? r.newRank.en : r.newRank.pt}!`);
+  toastSubEl.textContent = tags.join(' · ');
+  toastEl.classList.add('show');
+  toastTimer = window.setTimeout(() => toastEl.classList.remove('show'), 2700);
+}
+
+function choosePromotion(color: 'w' | 'b'): Promise<PromotionPiece> {
+  const map: Record<PromotionPiece, string> = color === 'w'
+    ? { q: 'Q', r: 'R', b: 'B', n: 'N' }
+    : { q: 'q', r: 'r', b: 'b', n: 'n' };
+  for (const b of promoEl.querySelectorAll<HTMLButtonElement>('button')) {
+    const p = b.dataset.p as PromotionPiece;
+    b.innerHTML = pieceSvg(map[p]);
+  }
   promoEl.classList.add('show');
   return new Promise((resolve) => {
-    for (const b of promoEl.querySelectorAll('button')) {
-      (b as HTMLButtonElement).onclick = () => {
+    for (const b of promoEl.querySelectorAll<HTMLButtonElement>('button')) {
+      b.onclick = () => {
         promoEl.classList.remove('show');
-        resolve((b as HTMLButtonElement).dataset.p as PromotionPiece);
+        resolve(b.dataset.p as PromotionPiece);
       };
     }
   });
@@ -153,7 +235,7 @@ async function userMove(from: Square, to: Square, dropped: boolean): Promise<voi
   let promo: PromotionPiece = 'q';
   if (game.isPromotion(from, to)) {
     busy = true;
-    promo = await choosePromotion();
+    promo = await choosePromotion(game.turn());
     busy = false;
   }
   const rec = game.move(from, to, promo);
@@ -162,6 +244,27 @@ async function userMove(from: Square, to: Square, dropped: boolean): Promise<voi
 }
 
 async function playedMove(rec: MoveRecord, animate: boolean, remote = false, remoteMs?: number): Promise<void> {
+  const uci4 = rec.uci.slice(0, 4);
+  const movedByViewer = (!online() || rec.color === myColor) && (!cpuSide() || rec.color !== cpuSide());
+  const hadAttackOpportunity = hintEl.value !== 'off' && movedByViewer && activeAttackMoves.size > 0;
+  const hitTactic = hadAttackOpportunity
+    ? (activeAttackMoves.get(rec.uci) ?? activeAttackMoves.get(uci4) ?? null)
+    : null;
+  const prevFenBeforeMove = game.history().length >= 2
+    ? game.history()[game.history().length - 2].fenAfter
+    : game.initialFen();
+  const peeked = peekedFen === prevFenBeforeMove;
+
+  let reward: RewardBreakdown | null = null;
+  if (hitTactic) {
+    reward = prog.recordTactic(hitTactic.id, {
+      advancedMode: hintEl.value === 'advanced',
+      peekedGhosts: peeked,
+    });
+  } else if (hadAttackOpportunity) {
+    prog.missedOpportunity();
+  }
+
   clock.moved(rec.color, game.history().length);
   if (remote && remoteMs !== undefined) clock.set(rec.color, remoteMs);
   if (game.status().over) clock.stop();
@@ -170,7 +273,6 @@ async function playedMove(rec: MoveRecord, animate: boolean, remote = false, rem
     if (room.role === 'host') saveHostGame();
   }
   if (viewPly !== null) {
-    // Chegou lance novo durante a consulta: volta à posição anterior ao lance e anima normalmente
     viewPly = null;
     viewEl.style.display = 'none';
     const h = game.history();
@@ -178,16 +280,40 @@ async function playedMove(rec: MoveRecord, animate: boolean, remote = false, rem
   }
   busy = true;
   stopGhost();
-  cardsEl.textContent = '';
   board.setEffects([]);
   board.setTacticSquares([]);
   tacticStarts = new Map();
-  const anim = board.animateMove({ from: rec.from, to: rec.to, castle: rec.castle, enPassant: rec.enPassant }, rec.fenAfter, animate);
-  // Som quando a peça pousa
-  window.setTimeout(() => playMoveSound(rec), animate ? 200 : 0);
+  activeAttackMoves = new Map();
+
+  const anim = board.animateMove(
+    {
+      from: rec.from,
+      to: rec.to,
+      castle: rec.castle,
+      enPassant: rec.enPassant,
+      capture: !!rec.captured,
+      check: rec.check,
+      promotion: !!rec.promotion,
+    },
+    rec.fenAfter,
+    animate,
+  );
+  const soundDelay = animate ? 140 : 0;
+  window.setTimeout(() => {
+    playMoveSound(rec);
+    if (hitTactic && reward) {
+      board.triggerBurst(rec.to, 'tactic');
+      showRewardToast(hitTactic.id, hitTactic.mateIn, reward);
+      paintScoreHud(true);
+      window.setTimeout(() => playSound('tacticHit', deck.sound), 70);
+    } else if (hadAttackOpportunity) {
+      paintScoreHud(false);
+    }
+  }, soundDelay);
+
   await anim;
   busy = false;
-  refresh();
+  refresh(true);
   void runAnalysis();
   void maybeEngine();
   if (premove && humanTurn()) await tryPremove();
@@ -210,13 +336,10 @@ async function maybeEngine(): Promise<void> {
   refreshStatus();
   const fen = game.fen();
   const t0 = performance.now();
-  // Com relógio, o computador também administra o tempo dele
   const budget = clock.enabled ? Math.max(150, Math.min(3000, clock.left(side) / 40 + clock.tc.inc * 500)) : 3000;
   const res = await engine.analyse(game.initialFen(), game.uciHistory(), ENGINE_DEPTH, budget, lvlEl.value as BotLevel);
-  // Pausa mínima para o lance do computador não parecer instantâneo. Se apareceu uma carta sua
-  // (uma ameaça que você criou), o computador espera mais para dar tempo de ler antes de ele responder.
   const myCard = analysisFen === fen && !!cardsEl.querySelector('.card');
-  const wait = Math.min(myCard ? 1800 : 350, budget) - (performance.now() - t0);
+  const wait = Math.min(myCard ? 1600 : 300, budget) - (performance.now() - t0);
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   thinking = false;
   if (game.fen() !== fen || !res.bestUci || game.status().over) { refresh(); return; }
@@ -231,8 +354,109 @@ function kingSquareInCheck(fen = game.fen()): string | null {
   return null;
 }
 
+// ------------------------------------------------------------ barras de jogadores, peças capturadas e vantagem material
+
+const START_COUNTS: Record<string, number> = { q: 1, r: 2, b: 2, n: 2, p: 8 };
+const MAT_VAL: Record<string, number> = { q: 9, r: 5, b: 3, n: 3, p: 1 };
+const ORDER = ['q', 'r', 'b', 'n', 'p'] as const;
+
+interface MaterialInfo {
+  byWhite: string[][]; // grupos por tipo (ex: [['r'], ['n'], ['p','p','p']])
+  byBlack: string[][];
+  wMat: number;
+  bMat: number;
+  diff: number;
+}
+
+function capturedFromFen(fen: string): MaterialInfo {
+  const present: Record<string, number> = {};
+  for (const ch of fen.split(' ')[0]) {
+    if (/[pnbrqPNBRQ]/.test(ch)) present[ch] = (present[ch] ?? 0) + 1;
+  }
+  const byWhite: string[][] = [];
+  const byBlack: string[][] = [];
+  let wMat = 0;
+  let bMat = 0;
+  for (const p of ORDER) {
+    const P = p.toUpperCase();
+    const wHas = present[P] ?? 0;
+    const bHas = present[p] ?? 0;
+    wMat += wHas * MAT_VAL[p];
+    bMat += bHas * MAT_VAL[p];
+    const capB = Math.max(0, START_COUNTS[p] - bHas);
+    const capW = Math.max(0, START_COUNTS[p] - wHas);
+    if (capB > 0) byWhite.push(Array(capB).fill(p));
+    if (capW > 0) byBlack.push(Array(capW).fill(P));
+  }
+  return { byWhite, byBlack, wMat, bMat, diff: wMat - bMat };
+}
+
+function playerName(s: 'w' | 'b'): string {
+  const color = s === 'w' ? t('white') : t('black');
+  if (online()) return `${color} · ${s === myColor ? t('you') : t('friend')}`;
+  const cpu = cpuSide();
+  if (cpu) return `${color} · ${s === cpu ? t('computer') : t('you')}`;
+  return color;
+}
+
+function paintPlayers(fen = game.fen()): void {
+  const top: 'w' | 'b' = board.isFlipped() ? 'w' : 'b';
+  const bot: 'w' | 'b' = top === 'w' ? 'b' : 'w';
+  const mat = capturedFromFen(fen);
+  const over = game.status().over;
+  const turn = game.turn();
+
+  const slots = [
+    { side: top, bar: $('barTop'), dot: $('dotTop'), name: $('nameTop'), matWrap: $('matTop'), caps: $('capsTop'), adv: $('advTop'), clk: $('clkTop') },
+    { side: bot, bar: $('barBot'), dot: $('dotBot'), name: $('nameBot'), matWrap: $('matBot'), caps: $('capsBot'), adv: $('advBot'), clk: $('clkBot') },
+  ];
+
+  for (const sl of slots) {
+    sl.dot.className = 'pbar-dot ' + sl.side;
+    sl.name.textContent = playerName(sl.side);
+    sl.bar.classList.toggle('turn', !over && viewPly === null && turn === sl.side);
+
+    const groups = sl.side === 'w' ? mat.byWhite : mat.byBlack;
+    const myMat = sl.side === 'w' ? mat.wMat : mat.bMat;
+    const oppMat = sl.side === 'w' ? mat.bMat : mat.wMat;
+    const lead = sl.side === 'w' ? mat.diff : -mat.diff;
+
+    const key = groups.map((g) => g.join('')).join('|') + '|' + getLang();
+    if (sl.caps.dataset.k !== key) {
+      sl.caps.dataset.k = key;
+      const has = groups.length > 0;
+      sl.caps.classList.toggle('has-pieces', has);
+      if (has) {
+        const pieceCls = sl.side === 'w' ? 'blk' : 'wht';
+        sl.caps.innerHTML = groups
+          .map((grp) => `<span class="cap-grp">${grp.map((c) => `<span class="cap-i ${pieceCls}">${pieceSvg(c)}</span>`).join('')}</span>`)
+          .join('');
+      } else {
+        sl.caps.innerHTML = `<span class="cap-empty">${t('noCaptures')}</span>`;
+      }
+    }
+
+    sl.matWrap.title = `${t('materialLabel')}: ${myMat} vs ${oppMat}` + (lead > 0 ? ` · ${t('advantageLabel')} +${lead}` : '');
+
+    if (lead > 0) {
+      sl.adv.textContent = `+${lead}`;
+      sl.adv.style.display = '';
+    } else {
+      sl.adv.style.display = 'none';
+    }
+
+    sl.clk.classList.toggle('hidden', !clock.enabled);
+    if (clock.enabled) {
+      const left = clock.left(sl.side);
+      (sl.clk.querySelector('.who') as HTMLElement).textContent = playerName(sl.side);
+      (sl.clk.querySelector('.time') as HTMLElement).textContent = fmtClock(left);
+      sl.clk.classList.toggle('on', clock.active === sl.side);
+      sl.clk.classList.toggle('low', left < 20_000);
+    }
+  }
+}
+
 // ------------------------------------------------------------ consulta de lances anteriores
-/** Lance em consulta (posição após `viewPly` lances); null = partida ao vivo. */
 let viewPly: number | null = null;
 const viewEl = $('viewing');
 
@@ -245,17 +469,17 @@ function showPly(k: number): void {
   if (k !== cur) playSound(moveSoundOf(hist[Math.max(k, cur) - 1]), deck.sound);
   viewPly = k;
   stopGhost();
-  deck.select(null);
   const fen = k === 0 ? game.initialFen() : hist[k - 1].fenAfter;
   board.setEffects([]);
   board.setHanging([]);
   board.setTacticSquares([]);
   void board.setPosition(fen, true);
   board.setLastMove(k ? hist[k - 1].from : null, k ? hist[k - 1].to : null);
-  board.setCheck(kingSquareInCheck(fen));
+  board.setCheck(kingSquareInCheck(fen), false);
+  paintPlayers(fen);
   markMoves();
   viewEl.textContent = k === 0
-    ? (getLang() === 'en' ? 'Viewing the start position · back to game' : 'Vendo a posição inicial · voltar ao jogo')
+    ? (getLang() === 'en' ? 'Viewing start position · back to game' : 'Vendo a posição inicial · voltar ao jogo')
     : (getLang() === 'en' ? `Viewing move ${Math.ceil(k / 2)}${k % 2 ? '.' : '...'} ${hist[k - 1].san} · back to game` : `Vendo o lance ${Math.ceil(k / 2)}${k % 2 ? '.' : '...'} ${hist[k - 1].san} · voltar ao jogo`);
   viewEl.style.display = 'block';
 }
@@ -276,47 +500,90 @@ function markMoves(): void {
   movesEl.querySelector('.cur')?.scrollIntoView({ block: 'nearest' });
 }
 
-function refreshStatus(): void {
-  const st = game.status();
-  let who = game.turn() === 'w' ? 'Brancas' : 'Pretas';
-  if (online() && room?.connected) who = game.turn() === myColor ? 'Sua vez' : 'Vez do amigo';
-  else if (online()) who = 'Aguardando o amigo';
-  statusEl.textContent = st.over
-    ? `Fim: ${st.text} (${st.result})`
-    : `${who}${online() ? '' : ' jogam'}${st.text ? ' · ' + st.text : ''}${thinking ? ' · computador pensando...' : ''}`;
+function localizeGameText(txt: string): string {
+  if (!txt || getLang() !== 'en') return txt;
+  return txt
+    .replace('Xeque-mate · brancas vencem', 'Checkmate · White wins')
+    .replace('Xeque-mate · pretas vencem', 'Checkmate · Black wins')
+    .replace('Xeque', 'Check')
+    .replace('Empate por afogamento', 'Draw by stalemate')
+    .replace('Empate por repetição', 'Draw by repetition')
+    .replace('Empate por material insuficiente', 'Draw by insufficient material')
+    .replace('Empate', 'Draw')
+    .replace('Tempo esgotado · brancas vencem', 'Time out · White wins')
+    .replace('Tempo esgotado · pretas vencem', 'Time out · Black wins')
+    .replace('Desistência · brancas vencem', 'Resignation · White wins')
+    .replace('Desistência · pretas vencem', 'Resignation · Black wins');
 }
 
-function refresh(): void {
+function refreshStatus(): void {
+  const st = game.status();
+  const stText = localizeGameText(st.text);
+  statusEl.classList.toggle('thinking', thinking);
+  if (st.over) {
+    statusTextEl.textContent = `${t('gameOver')}: ${stText} (${st.result})`;
+    if (!gameOverDismissed) {
+      $('goTitle').textContent = stText;
+      $('goSub').textContent = `${t('gameOver')} · ${st.result}`;
+      const sumEl = $('goSummary');
+      if (prog.match.executed > 0) {
+        sumEl.innerHTML =
+          `<span class="go-chip">&#9889; +${prog.match.points} pts</span>` +
+          `<span class="go-chip">${prog.match.executed} ${getLang() === 'en' ? 'tactics' : 'táticas'}</span>` +
+          (prog.match.bestStreak >= 2 ? `<span class="go-chip">🔥 ${prog.match.bestStreak}×</span>` : '');
+      } else {
+        sumEl.innerHTML = '';
+      }
+      gameOverEl.classList.add('show');
+    }
+    return;
+  }
+  gameOverEl.classList.remove('show');
+  let who = game.turn() === 'w' ? t('whiteTurn') : t('blackTurn');
+  if (online() && room?.connected) who = game.turn() === myColor ? t('yourTurn') : t('friendTurn');
+  else if (online()) who = t('waitingFriend');
+  statusTextEl.textContent = `${who}${stText ? ' · ' + stText : ''}${thinking ? ' · ' + t('thinking') : ''}`;
+}
+
+function refresh(pulseCheck = false): void {
   const hist = game.history();
   if (viewPly !== null && viewPly >= hist.length) { viewPly = null; viewEl.style.display = 'none'; }
   if (viewPly === null) {
     const last = hist[hist.length - 1];
     board.setLastMove(last?.from ?? null, last?.to ?? null);
-    board.setCheck(kingSquareInCheck());
+    board.setCheck(kingSquareInCheck(), pulseCheck);
+    paintPlayers(game.fen());
   }
   refreshStatus();
   movesEl.innerHTML = '';
-  for (let i = 0; i < hist.length; i += 2) {
-    const row = document.createElement('div');
-    row.className = 'mv';
-    row.innerHTML = '<span class="n"></span><span class="san"></span><span class="san"></span>';
-    const spans = row.querySelectorAll('span');
-    spans[0].textContent = `${i / 2 + 1}.`;
-    for (const j of [0, 1]) {
-      const m = hist[i + j];
-      if (!m) continue;
-      spans[1 + j].textContent = m.san;
-      spans[1 + j].dataset.ply = String(i + j + 1);
-      spans[1 + j].onclick = () => showPly(i + j + 1);
+  if (!hist.length) {
+    const emp = document.createElement('div');
+    emp.className = 'empty-mv';
+    emp.textContent = t('movesEmpty');
+    movesEl.appendChild(emp);
+  } else {
+    for (let i = 0; i < hist.length; i += 2) {
+      const row = document.createElement('div');
+      row.className = 'mv';
+      row.innerHTML = '<span class="n"></span><span class="san"></span><span class="san"></span>';
+      const spans = row.querySelectorAll('span');
+      spans[0].textContent = `${i / 2 + 1}.`;
+      for (const j of [0, 1]) {
+        const m = hist[i + j];
+        if (!m) continue;
+        spans[1 + j].textContent = m.san;
+        spans[1 + j].dataset.ply = String(i + j + 1);
+        spans[1 + j].onclick = () => showPly(i + j + 1);
+      }
+      movesEl.appendChild(row);
     }
-    movesEl.appendChild(row);
+    movesEl.scrollTop = movesEl.scrollHeight;
+    markMoves();
   }
-  movesEl.scrollTop = movesEl.scrollHeight;
-  markMoves();
   if (viewPly === null) renderCards();
 }
 
-// ------------------------------------------------------------ cartas (versão simples; visual final na etapa 4)
+// ------------------------------------------------------------ cartas ativas e fantasmas passo a passo
 
 async function runAnalysis(): Promise<void> {
   const fen = game.fen();
@@ -331,13 +598,13 @@ async function runAnalysis(): Promise<void> {
   renderCards();
 }
 
-function lineSan(fen: string, line: string[]): string {
+function lineSanParts(fen: string, line: string[]): string[] {
   const c = new Chess(fen);
   const out: string[] = [];
   for (const u of line) {
     try { out.push(c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] || undefined }).san); } catch { break; }
   }
-  return out.join(' ');
+  return out;
 }
 
 function flipTurn(fen: string): string {
@@ -347,17 +614,65 @@ function flipTurn(fen: string): string {
   return p.join(' ');
 }
 
-// Fantasmas: usar uma carta (modo iniciante) mostra a linha lance a lance com peças translúcidas
-let ghost: { report: TacticReport; step: number; timer: number } | null = null;
+interface GhostState {
+  cardId: TacticId;
+  report: TacticReport;
+  fens: string[];
+  step: number;
+  paused: boolean;
+  timer: number;
+}
+let ghost: GhostState | null = null;
 
 function stopGhost(): void {
   if (ghost) window.clearTimeout(ghost.timer);
   ghost = null;
   board.showGhost(null, game.fen());
+  syncGhostUi();
 }
 
-function useCard(r: TacticReport): void {
+function syncGhostUi(): void {
+  for (const el of cardsEl.querySelectorAll<HTMLElement>('.card')) {
+    const active = !!ghost && el.dataset.card === ghost.cardId;
+    el.querySelectorAll<HTMLElement>('.lpill').forEach((p) => {
+      p.classList.toggle('cur', active && Number(p.dataset.step) === ghost!.step);
+    });
+    const playBtn = el.querySelector<HTMLButtonElement>('[data-g="toggle"]');
+    if (playBtn) playBtn.innerHTML = active && !ghost!.paused ? '&#10074;&#10074;' : '&#9654;';
+    const hintSpan = el.querySelector<HTMLElement>('.ghint');
+    if (hintSpan) hintSpan.textContent = el.classList.contains('sel') ? t('tapToHide') : t('tapToSee');
+  }
+}
+
+function showGhostStep(idx: number): void {
+  if (!ghost) return;
+  ghost.step = Math.max(0, Math.min(idx, ghost.fens.length - 1));
+  board.showGhost(ghost.fens[ghost.step], game.fen());
+  syncGhostUi();
+}
+
+function scheduleGhostTick(): void {
+  if (!ghost || ghost.paused) return;
+  window.clearTimeout(ghost.timer);
+  const more = ghost.step + 1 < ghost.fens.length;
+  ghost.timer = window.setTimeout(() => {
+    if (!ghost || ghost.paused) return;
+    if (more) {
+      showGhostStep(ghost.step + 1);
+      scheduleGhostTick();
+    } else {
+      ghost.paused = true;
+      syncGhostUi();
+    }
+  }, more ? 1050 : 1800);
+}
+
+function useCard(cardId: TacticId, r: TacticReport, explicit = true): void {
   if (hintEl.value !== 'beginner' || busy) return;
+  window.clearTimeout(peekTimer);
+  const fenNow = game.fen();
+  if (explicit) peekedFen = fenNow;
+  else peekTimer = window.setTimeout(() => { if (game.fen() === fenNow && ghost) peekedFen = fenNow; }, 1100);
   stopGhost();
   const base = r.side === 'attack' ? game.fen() : flipTurn(game.fen());
   const fens: string[] = [];
@@ -367,27 +682,46 @@ function useCard(r: TacticReport): void {
     fens.push(c.fen());
   }
   if (!fens.length) return;
-  ghost = { report: r, step: 0, timer: 0 };
-  const tick = () => {
-    if (!ghost) return;
-    board.showGhost(fens[ghost.step], game.fen());
-    ghost.step++;
-    ghost.timer = window.setTimeout(ghost.step < fens.length ? tick : () => stopGhost(), ghost.step < fens.length ? 1100 : 2000);
-  };
-  tick();
+  ghost = { cardId, report: r, fens, step: 0, paused: false, timer: 0 };
+  showGhostStep(0);
+  scheduleGhostTick();
 }
 
-const deck = new Deck($('deck'), (c) => pickCard(c));
+const deck = new DeckCompendium($('deck'), $('deckDetail'), prog);
+
+const ICON_VOL_ON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+const ICON_VOL_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
 const soundBtn = $('sound');
 const paintSound = () => {
-  const en = getLang() === 'en';
-  soundBtn.textContent = deck.sound ? (en ? 'Sound: on' : 'Som: ligado') : (en ? 'Sound: off' : 'Som: desligado');
+  soundBtn.innerHTML = deck.sound ? ICON_VOL_ON : ICON_VOL_OFF;
+  soundBtn.classList.toggle('muted', !deck.sound);
+  soundBtn.title = deck.sound ? t('soundOn') : t('soundOff');
+  soundBtn.setAttribute('aria-label', soundBtn.title);
 };
-soundBtn.onclick = () => { deck.setSound(!deck.sound); paintSound(); };
-paintSound();
+soundBtn.onclick = () => { deck.setSound(!deck.sound); paintSound(); if (deck.sound) playSound('cardSelect', true); };
+
+const volRange = $<HTMLInputElement>('volRange');
+const volVal = $('volVal');
+volRange.value = String(Math.round(getVolume() * 100));
+volVal.textContent = `${volRange.value}%`;
+volRange.oninput = () => {
+  const pct = Number(volRange.value);
+  volVal.textContent = `${pct}%`;
+  setVolume(pct / 100);
+};
+volRange.onchange = () => playSound('move', deck.sound);
+
 const langEl = $<HTMLSelectElement>('lang');
 langEl.value = getLang();
-langEl.onchange = () => { setLang(langEl.value as Lang); paintSound(); renderCards(); };
+langEl.onchange = () => {
+  setLang(langEl.value as Lang);
+  applyUiLang();
+  renderCards();
+  paintPlayers();
+  paintScoreHud(false);
+  refreshStatus();
+  if (deckModal.classList.contains('open')) deck.render();
+};
 
 function boardMap(fen: string): Map<string, string> {
   const m = new Map<string, string>();
@@ -401,23 +735,16 @@ function boardMap(fen: string): Map<string, string> {
   return m;
 }
 
-/** Efeito de cada carta ativa (só um tipo de tática aparece no tabuleiro por vez). */
 let allFx: Effect[] = [];
-/** Carta escolhida pelo jogador e a posição em que foi escolhida. */
 let selId: string | null = null;
 let selFen = '';
 
 const lineKey = (sq: string) => [sq.charCodeAt(0) - 97, Number(sq[1]) - 1];
-/** `s` está na reta que passa por `a` e `b` (linha, coluna ou diagonal)? */
 function onLine(s: string, a: string, b: string): boolean {
   const [x, y] = lineKey(s), [x1, y1] = lineKey(a), [x2, y2] = lineKey(b);
   return (x2 - x1) * (y - y1) - (y2 - y1) * (x - x1) === 0;
 }
 
-/**
- * Casa para onde a peça em `sq` pode ir de verdade saindo da linha a-b (para o fantasma).
- * Usa o lance da linha da análise quando ele move essa peça; senão um lance legal dela.
- */
 function escapeSquare(fen: string, sq: string, a: string, b: string, prefer: string[] = []): string | undefined {
   for (const u of prefer) if (u && u.slice(0, 2) === sq && !onLine(u.slice(2, 4), a, b)) return u.slice(2, 4);
   const bm = boardMap(fen);
@@ -432,7 +759,6 @@ function escapeSquare(fen: string, sq: string, a: string, b: string, prefer: str
   } catch { dests = []; }
   dests = dests.filter((d) => !onLine(d, a, b));
   if (!dests.length) return undefined;
-  // A mais perto da casa de origem e, no empate, a mais central
   const [x0, y0] = lineKey(sq);
   const score = (d: string) => {
     const [x, y] = lineKey(d);
@@ -441,7 +767,6 @@ function escapeSquare(fen: string, sq: string, a: string, b: string, prefer: str
   return dests.sort((u, v) => score(u) - score(v))[0];
 }
 
-/** Efeito no tabuleiro de uma carta, com destinos legais para as peças fantasmas. */
 function effectOf(a: ActiveCard): Effect {
   const fx: Effect = { id: a.id, side: a.side, key: a.theme.key, targets: a.theme.targets, kind: a.kind };
   const line = a.report?.line ?? [];
@@ -450,41 +775,37 @@ function effectOf(a: ActiveCard): Effect {
   if ((a.id === 'discoveredAttack' || a.id === 'discoveredCheck') && t0 && t1) {
     fx.dest = escapeSquare(fen, fx.key, t0, t1, line.slice(0, 1));
   } else if (a.id === 'skewer' && t0 && t1) {
-    // A peça da frente foge depois do lance de quem espeta
     if (line[0] && line[0].slice(2, 4) === fx.key) {
       try {
         const c = new Chess(fen);
         c.move({ from: line[0].slice(0, 2), to: line[0].slice(2, 4), promotion: line[0][4] || undefined });
         fen = c.fen();
-      } catch { /* mantém a posição atual */ }
+      } catch { /* mantém */ }
     }
     fx.dest = escapeSquare(fen, t0, fx.key, t1, line.slice(1, 2));
   }
   return fx;
 }
 
-/** Mostra no tabuleiro só os efeitos da carta escolhida (nenhum se nada estiver escolhido). */
 function paintSelection(): void {
   const mode = hintEl.value;
-  deck.select((selId as ActiveCard['id']) ?? null);
   cardsEl.querySelectorAll<HTMLElement>('.card').forEach((el) => el.classList.toggle('sel', el.dataset.card === selId));
   board.setEffects(mode === 'beginner' && selId ? allFx.filter((f) => f.id === selId) : []);
+  syncGhostUi();
 }
 
-/** Peças que começam uma tática sua neste lance (casa de origem do 1º lance da linha). */
 let tacticStarts = new Map<string, ActiveCard>();
 
-/** Tocar numa peça que tem tática mostra essa tática no tabuleiro. */
 function revealTacticAt(sq: string): void {
   const c = tacticStarts.get(sq);
   if (!c || hintEl.value !== 'beginner') return;
   if (selId === c.id && selFen === game.fen()) return;
-  pickCard(c);
+  pickCard(c, false);
 }
 
-/** Tocar numa carta escolhe o tipo de tática mostrado; tocar de novo na mesma esconde. */
-function pickCard(c: ActiveCard): void {
+function pickCard(c: ActiveCard, explicit = true): void {
   if (hintEl.value !== 'beginner') return;
+  if (explicit) playSound('cardSelect', deck.sound);
   if (selId === c.id && selFen === game.fen()) {
     selId = null;
     stopGhost();
@@ -494,47 +815,81 @@ function pickCard(c: ActiveCard): void {
   selId = c.id;
   selFen = game.fen();
   paintSelection();
-  if (c.report) useCard(c.report);
+  if (c.report) useCard(c.id, c.report, explicit);
   else stopGhost();
 }
 
+function openDeckCompendium(focusId?: TacticId): void {
+  closeModals();
+  deck.render(focusId);
+  deckModal.classList.add('open');
+}
+
+function renderEmptyStage(title: string, sub: string, icon = '&#9816;'): void {
+  const landedHtml = prog.match.landed.length
+    ? `<div class="landed-wrap">
+         <div class="landed-lbl">${t('matchLandedTitle')}</div>
+         <div class="landed-chips">${prog.match.landed.map((id) => `<button type="button" class="lchip" data-open="${id}">&#9889; ${cardName(id)}</button>`).join('')}</div>
+       </div>`
+    : '';
+  cardsEl.innerHTML = `
+    <div class="stage-empty">
+      <div class="slot-frame">
+        <div class="slot-emblem">${icon}</div>
+        <div class="slot-t"></div>
+        <div class="slot-s"></div>
+      </div>
+      ${landedHtml}
+      <button type="button" class="stage-cta" id="stageExploreBtn">${t('exploreDeckBtn')} (${prog.unlockedCount()}/14)</button>
+    </div>`;
+  (cardsEl.querySelector('.slot-t') as HTMLElement).textContent = title;
+  (cardsEl.querySelector('.slot-s') as HTMLElement).textContent = sub;
+  const explore = cardsEl.querySelector<HTMLButtonElement>('#stageExploreBtn');
+  if (explore) explore.onclick = () => openDeckCompendium();
+  cardsEl.querySelectorAll<HTMLButtonElement>('[data-open]').forEach((b) => {
+    b.onclick = () => openDeckCompendium(b.dataset.open as TacticId);
+  });
+}
+
 function renderCards(): void {
-  if (viewPly !== null) return; // consultando lances antigos: cartas e efeitos ficam para a posição ao vivo
+  if (viewPly !== null) return;
   const mode = hintEl.value;
   cardsEl.innerHTML = '';
   allFx = [];
   board.setEffects([]);
   tacticStarts = new Map();
+  activeAttackMoves = new Map();
   board.setTacticSquares([]);
-  // A escolha de carta vale só para a posição em que foi feita
   if (selFen !== game.fen()) selId = null;
-  deck.select(null);
-  // Peça pendurada não é carta: a casa fica avermelhada (some com as dicas desligadas)
-  // Sem cartas de defesa, só as peças soltas do adversário (alvos) ficam marcadas, não as suas
+
   const bm = boardMap(game.fen());
   const viewer = viewerColor();
   const mineSq = (sq: string) => { const p = bm.get(sq); return !!p && (p === p.toUpperCase() ? 'w' : 'b') === viewer; };
   board.setHanging(mode === 'off' || game.status().over ? [] : hangingSquares(game.fen()).filter((sq) => defenseAllowed() || !mineSq(sq)));
-  const off = () => deck.update([]);
-  if (game.status().over) { off(); return; }
-  if (mode === 'off') { off(); cardsEl.textContent = t('off'); return; }
-  // A mesma análise vale para os dois jogadores: o que é ataque de um aparece como ameaça para o outro.
-  // As cores seguem quem está olhando a tela (no mesmo aparelho, quem está na vez).
+
+  const setActiveCount = (n: number) => {
+    activeCountEl.textContent = n > 0 ? `${n} ${n === 1 ? t('activeCount') : t('activeCountPl')}` : '0';
+    activeCountEl.classList.toggle('lit', n > 0);
+  };
+
+  const off = () => { deck.update([]); setActiveCount(0); };
+  if (game.status().over) { off(); renderEmptyStage(t('gameOver'), localizeGameText(game.status().text), '&#9813;'); return; }
+  if (mode === 'off') { off(); renderEmptyStage(t('off'), '', '&#9675;'); return; }
+
   const fresh = analysis && analysisFen === game.fen() ? analysis : null;
   const me = viewerColor();
   const active: ActiveCard[] = [];
   const states = staticThemes(game.fen());
   const sideOf = (c: string) => (c === me ? 'attack' : 'defense');
   const NAMED: string[] = ['removeDefender', 'discoveredAttack', 'discoveredCheck', 'trappedPiece', 'skewer', 'fork', 'pin'];
+
   if (fresh) {
     for (const r of [fresh.attack, fresh.defense, ...(fresh.extra ?? [])]) {
       if (!r) continue;
       const side = sideOf(r.color);
-      // Uma linha = uma carta: o tema principal (os temas vêm na ordem de importância das cartas)
       let added = false;
       for (const th of r.themes) {
         if (added) break;
-        // "Golpe tático" genérico cujo primeiro lance age sobre uma situação do tabuleiro ganha o nome dela
         if (th.id === 'tactic' && r.line[0]) {
           const from = r.line[0].slice(0, 2), to = r.line[0].slice(2, 4);
           const h = states.find((x) => NAMED.includes(x.id) && x.color === r.color && (x.key === from || x.key === to));
@@ -550,57 +905,165 @@ function renderCards(): void {
       }
     }
   }
-  // Situações já presentes no tabuleiro (cravadas, baterias, defensores sobrecarregados...)
   for (const h of states) {
     const side = sideOf(h.color);
     if (active.some((a) => a.kind === 'tactic' && a.id === h.id && a.side === side)) continue;
-    // A mesma peça já está numa carta de tática: não acende outra carta para ela
     if (active.some((a) => a.kind === 'tactic' && a.side === side && a.theme.key === h.key)) continue;
     active.push({ id: h.id, side, theme: { key: h.key, targets: h.targets }, kind: 'state' });
   }
-  // Cartas de defesa proibidas: ninguém vê as táticas do adversário (o jogo é sobre atacar)
   if (!defenseAllowed()) for (let i = active.length - 1; i >= 0; i--) if (active[i].side === 'defense') active.splice(i, 1);
+
   deck.update(active);
-  // Peças que começam uma tática sua agora ganham brilho dourado (Iniciante); tocar nelas mostra a tática
+  setActiveCount(active.length);
+
   tacticStarts = new Map();
-  if (mode === 'beginner') {
-    for (const a of active) {
-      const u = a.report?.line[0];
-      if (a.kind === 'tactic' && a.side === 'attack' && a.report?.side === 'attack' && u && !tacticStarts.has(u.slice(0, 2))) tacticStarts.set(u.slice(0, 2), a);
+  activeAttackMoves = new Map();
+  for (const a of active) {
+    const u = a.report?.line[0];
+    if (a.kind === 'tactic' && a.side === 'attack' && a.report?.side === 'attack' && u) {
+      if (!activeAttackMoves.has(u)) activeAttackMoves.set(u, { id: a.id, mateIn: a.report.mateIn });
+      if (!activeAttackMoves.has(u.slice(0, 4))) activeAttackMoves.set(u.slice(0, 4), { id: a.id, mateIn: a.report.mateIn });
+      if (mode === 'beginner' && !tacticStarts.has(u.slice(0, 2))) tacticStarts.set(u.slice(0, 2), a);
     }
   }
   board.setTacticSquares([...tacticStarts.keys()]);
-  if (!active.length) { cardsEl.textContent = fresh ? t('none') : t('analysing'); return; }
+
+  if (!active.length) {
+    renderEmptyStage(fresh ? t('none') : t('analysing'), fresh ? t('noneSub') : '', fresh ? '&#9816;' : '&#8987;');
+    return;
+  }
+
+  const singleHero = active.length === 1;
   const bmap = boardMap(game.fen());
+
   for (const a of active) {
     const r = a.report;
+    const meta = TACTIC_META[a.id];
     const el = document.createElement('div');
-    el.className = 'card ' + a.side + (a.kind === 'state' ? ' state' : '');
+    el.className = `card ${singleHero ? 'hero' : 'compact'} ${a.side}${a.kind === 'state' ? ' state' : ''}`;
     el.dataset.card = a.id;
-    let sub: string;
-    if (r) {
-      sub = mode === 'beginner'
-        ? `${cardHint(a.id)} ${lineSan(r.side === 'attack' ? game.fen() : flipTurn(game.fen()), r.line)} · ${t('tapToSee')}`
-        : cardHint(a.id);
-    } else {
-      sub = `${a.side === 'attack' ? t('yourChance') : t('watchOut')}: ${mode === 'beginner' ? describeState(a.id, a.theme.key, a.theme.targets, bmap) : cardHint(a.id)}`;
-    }
+    attachCardTilt(el, singleHero ? 10 : 7);
+
+    const sub = r
+      ? cardHint(a.id)
+      : `${a.side === 'attack' ? t('yourChance') : t('watchOut')}: ${mode === 'beginner' ? describeState(a.id, a.theme.key, a.theme.targets, bmap) : cardHint(a.id)}`;
+
     if (mode === 'beginner') allFx.push(effectOf(a));
-    el.innerHTML = `<div class="cimg">${cardFace(a.id, r?.mateIn)}</div><div class="txt"><div class="tag"></div><div class="t"></div><div class="s"></div></div>`;
+
+    const sanList = r && mode === 'beginner' ? lineSanParts(r.side === 'attack' ? game.fen() : flipTurn(game.fen()), r.line) : [];
+    const pillsHtml = sanList.length
+      ? `<div class="line-pills">${sanList.map((s, idx) => `<span class="lpill" data-step="${idx}">${s}</span>`).join('')}</div>`
+      : '';
+    const ctrlHtml = mode === 'beginner' && r
+      ? `<div class="gctrl">
+          <button type="button" data-g="prev" title="${t('ghostPrev')}">&#9664;</button>
+          <button type="button" data-g="toggle" title="${t('ghostPlay')}">&#9654;</button>
+          <button type="button" data-g="next" title="${t('ghostNext')}">&#9654;</button>
+          <button type="button" data-g="replay" title="${t('ghostReplay')}">&#8635;</button>
+          <span class="ghint">${t('tapToSee')}</span>
+        </div>`
+      : (mode === 'beginner' ? `<div class="gctrl"><span class="ghint">${t('tapToSee')}</span></div>` : '');
+
+    const showPts = a.kind === 'tactic' && a.side === 'attack' && r?.side === 'attack';
+    const ptsHtml = showPts ? `<span class="pts-chip">+${meta.points} pts</span>` : '';
+
+    el.innerHTML =
+      `<button type="button" class="info-btn" title="${t('deckTitle')}">i</button>` +
+      `<div class="cimg">${cardFace(a.id, r?.mateIn)}</div>` +
+      `<div class="txt">` +
+        `<div class="tag-row"><span class="tag"></span>${ptsHtml}</div>` +
+        `<div class="t"></div><div class="s"></div>${pillsHtml}${ctrlHtml}` +
+      `</div>`;
+
     (el.querySelector('.tag') as HTMLElement).textContent = a.kind === 'state' ? t('onBoard')
       : a.side === 'defense' ? t('threat') : r?.side === 'attack' ? t('yourTactic') : t('yourChance');
     (el.querySelector('.t') as HTMLElement).textContent = cardName(a.id, r?.mateIn);
     (el.querySelector('.s') as HTMLElement).textContent = sub;
+
+    const infoBtn = el.querySelector<HTMLButtonElement>('.info-btn');
+    if (infoBtn) {
+      infoBtn.onclick = (e) => {
+        e.stopPropagation();
+        openDeckCompendium(a.id);
+      };
+    }
+
+    el.querySelectorAll<HTMLElement>('.lpill').forEach((p) => {
+      p.onclick = (e) => {
+        e.stopPropagation();
+        if (!r || mode !== 'beginner') return;
+        const step = Number(p.dataset.step);
+        if (selId !== a.id || selFen !== game.fen() || !ghost || ghost.cardId !== a.id) {
+          selId = a.id;
+          selFen = game.fen();
+          paintSelection();
+          useCard(a.id, r);
+        }
+        if (ghost) {
+          ghost.paused = true;
+          window.clearTimeout(ghost.timer);
+          showGhostStep(step);
+        }
+      };
+    });
+
+    el.querySelectorAll<HTMLButtonElement>('[data-g]').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        if (!r || mode !== 'beginner') return;
+        const act = btn.dataset.g;
+        const ensureGhost = () => {
+          if (selId !== a.id || selFen !== game.fen() || !ghost || ghost.cardId !== a.id) {
+            selId = a.id;
+            selFen = game.fen();
+            paintSelection();
+            useCard(a.id, r);
+            return true;
+          }
+          return false;
+        };
+        if (act === 'replay') {
+          selId = a.id;
+          selFen = game.fen();
+          paintSelection();
+          useCard(a.id, r);
+          return;
+        }
+        const justStarted = ensureGhost();
+        if (!ghost) return;
+        if (act === 'toggle') {
+          if (justStarted) return;
+          if (ghost.paused) {
+            if (ghost.step >= ghost.fens.length - 1) showGhostStep(0);
+            ghost.paused = false;
+            scheduleGhostTick();
+          } else {
+            ghost.paused = true;
+            window.clearTimeout(ghost.timer);
+          }
+          syncGhostUi();
+        } else if (act === 'prev') {
+          ghost.paused = true;
+          window.clearTimeout(ghost.timer);
+          showGhostStep(ghost.step - 1);
+        } else if (act === 'next') {
+          ghost.paused = true;
+          window.clearTimeout(ghost.timer);
+          showGhostStep(ghost.step + 1);
+        }
+      };
+    });
+
     el.onclick = () => pickCard(a);
     cardsEl.appendChild(el);
   }
+
   if (!fresh) {
     const wait = document.createElement('div');
-    wait.className = 'note';
+    wait.className = 'credit-note';
     wait.textContent = t('analysing');
     cardsEl.appendChild(wait);
   }
-  // Táticas da análise por cima das situações
   allFx.sort((x, y) => (x.kind === 'tactic' ? 1 : 0) - (y.kind === 'tactic' ? 1 : 0));
   if (selId && !active.some((a) => a.id === selId)) selId = null;
   paintSelection();
@@ -611,39 +1074,19 @@ function renderCards(): void {
 const tcEl = $<HTMLSelectElement>('tc');
 {
   let group: HTMLOptGroupElement | null = null;
-  for (const t of TIME_CONTROLS) {
+  for (const tc of TIME_CONTROLS) {
     const o = document.createElement('option');
-    o.value = t.id;
-    o.textContent = t.group ? `${t.group} ${t.label}` : t.label;
-    if (t.group && group?.label !== t.group) { group = document.createElement('optgroup'); group.label = t.group; tcEl.appendChild(group); }
-    (t.group ? group! : tcEl).appendChild(o);
+    o.value = tc.id;
+    o.textContent = tc.group ? `${tc.group} ${tc.label}` : tc.label;
+    if (tc.group && group?.label !== tc.group) { group = document.createElement('optgroup'); group.label = tc.group; tcEl.appendChild(group); }
+    (tc.group ? group! : tcEl).appendChild(o);
   }
   tcEl.value = localStorage.getItem('deckmate-tempo') ?? '10+0';
   if (!tcEl.value) tcEl.value = '10+0';
 }
 
-const clockBox = $('clockBox');
 function paintClock(): void {
-  clockBox.style.display = clock.enabled ? '' : 'none';
-  if (!clock.enabled) return;
-  const top: 'w' | 'b' = board.isFlipped() ? 'w' : 'b';
-  const bot: 'w' | 'b' = top === 'w' ? 'b' : 'w';
-  const en = getLang() === 'en';
-  const name = (s: 'w' | 'b') => {
-    const color = s === 'w' ? (en ? 'White' : 'Brancas') : (en ? 'Black' : 'Pretas');
-    if (online()) return `${color} · ${s === myColor ? (en ? 'You' : 'Você') : (en ? 'Friend' : 'Amigo')}`;
-    const cpu = cpuSide();
-    if (cpu) return `${color} · ${s === cpu ? (en ? 'Computer' : 'Computador') : (en ? 'You' : 'Você')}`;
-    return color;
-  };
-  for (const [id, s] of [['clkTop', top], ['clkBot', bot]] as const) {
-    const el = $(id);
-    const left = clock.left(s);
-    (el.querySelector('.who') as HTMLElement).textContent = name(s);
-    (el.querySelector('.time') as HTMLElement).textContent = fmtClock(left);
-    el.classList.toggle('on', clock.active === s);
-    el.classList.toggle('low', left < 20_000);
-  }
+  paintPlayers(viewPly === null ? game.fen() : (viewPly === 0 ? game.initialFen() : game.history()[viewPly - 1].fenAfter));
 }
 
 function onFlag(side: 'w' | 'b'): void {
@@ -656,7 +1099,6 @@ function onFlag(side: 'w' | 'b'): void {
 
 const clock = new ChessClock(() => paintClock(), onFlag);
 
-/** Reinicia o relógio no modo escolhido; se a partida já tem lances, liga para quem joga. */
 function resetClock(): void {
   clock.reset(tcById(tcEl.value));
   if (game.history().length && !game.status().over) clock.start(game.turn());
@@ -666,11 +1108,10 @@ function resetClock(): void {
 
 const defEl = $<HTMLSelectElement>('defense');
 defEl.value = localStorage.getItem('deckmate-defesa') === 'on' ? 'on' : 'off';
-/** Cartas de defesa proibidas (padrão): cada jogador só vê os próprios ataques. */
 const defenseAllowed = () => defEl.value === 'on';
 defEl.onchange = () => { localStorage.setItem('deckmate-defesa', defEl.value); refresh(); };
 
-// ------------------------------------------------------------ controles
+// ------------------------------------------------------------ controles e modais
 
 function resetView(): void {
   if (premove) setPremove(null);
@@ -680,6 +1121,11 @@ function resetView(): void {
 
 function newGame(): void {
   resetView();
+  gameOverDismissed = false;
+  gameOverEl.classList.remove('show');
+  peekedFen = '';
+  prog.resetMatch();
+  paintScoreHud(false);
   game = new Game();
   analysis = null;
   resetClock();
@@ -689,6 +1135,102 @@ function newGame(): void {
   refresh();
   void runAnalysis();
   void maybeEngine();
+}
+
+const deckModal = $('deckModal');
+const settingsModal = $('settingsModal');
+const helpModal = $('helpModal');
+const closeModals = () => {
+  deckModal.classList.remove('open');
+  settingsModal.classList.remove('open');
+  helpModal.classList.remove('open');
+};
+
+$('openDeck').onclick = () => openDeckCompendium();
+$('openDeckStage').onclick = () => openDeckCompendium();
+$('openDeckStat').onclick = () => openDeckCompendium();
+$('closeDeck').onclick = closeModals;
+$('openSettings').onclick = () => { closeModals(); settingsModal.classList.add('open'); };
+$('closeSettings').onclick = closeModals;
+$('openHelp').onclick = () => { closeModals(); helpModal.classList.add('open'); };
+$('closeHelp').onclick = closeModals;
+deckModal.onclick = (e) => { if (e.target === deckModal) closeModals(); };
+settingsModal.onclick = (e) => { if (e.target === settingsModal) closeModals(); };
+helpModal.onclick = (e) => { if (e.target === helpModal) closeModals(); };
+
+$('goRematch').onclick = () => $('new').click();
+$('goReview').onclick = () => { gameOverDismissed = true; gameOverEl.classList.remove('show'); };
+
+function applyUiLang(): void {
+  const en = getLang() === 'en';
+  document.documentElement.lang = en ? 'en' : 'pt-BR';
+  $('stageTitle').textContent = t('activeStageTitle');
+  $('openDeckLabel').textContent = en ? 'Deck' : 'Baralho';
+  $('deckModalTitle').textContent = t('deckTitle');
+  $('deckModalSub').textContent = t('deckSubtitle');
+  $('lblMatchPts').textContent = en ? 'Match' : 'Partida';
+  $('lblMatchCount').textContent = en ? 'Tactics' : 'Táticas';
+  $('lblColl').textContent = t('collection');
+  $('promoTitle').textContent = t('promoteTitle');
+  $('new').textContent = t('newGame');
+  $('undo').textContent = t('undo');
+  $('flip').textContent = t('flip');
+  $('resign').textContent = t('resign');
+  $('goRematch').textContent = t('rematch');
+  $('goReview').textContent = t('reviewBoard');
+  $('lblLvl').textContent = t('level');
+  $('lblHint').textContent = t('hints');
+  $('lblOpp').textContent = t('opponent');
+  $('lblTc').textContent = t('time');
+  $('lblDefense').textContent = t('defense');
+  $('lblFx').textContent = t('fxIntensity');
+  $('lblVol').textContent = t('volume');
+  $('lblLang').textContent = t('language');
+  $('settingsTitle').textContent = t('settings');
+  $('helpTitle').textContent = en ? 'How to play Deckmate' : 'Como jogar Deckmate';
+  $('openDeck').title = t('deckTitle');
+  $('openDeck').setAttribute('aria-label', t('deckTitle'));
+  $('openSettings').title = t('settings');
+  $('openSettings').setAttribute('aria-label', t('settings'));
+  $('openHelp').title = t('help');
+  $('openHelp').setAttribute('aria-label', t('help'));
+  $('closeDeck').setAttribute('aria-label', t('close'));
+  $('closeSettings').setAttribute('aria-label', t('close'));
+  $('closeHelp').setAttribute('aria-label', t('close'));
+  $('createRoom').textContent = t('createRoom');
+  $('copyLink').textContent = t('copy');
+
+  const setOpt = (sel: HTMLSelectElement, val: string, label: string) => {
+    const o = sel.querySelector<HTMLOptionElement>(`option[value="${val}"]`);
+    if (o) o.textContent = label;
+  };
+  setOpt(oppEl, 'cpu-b', t('oppCpuW'));
+  setOpt(oppEl, 'cpu-w', t('oppCpuB'));
+  setOpt(oppEl, 'human', t('oppHuman'));
+  setOpt(oppEl, 'online', t('oppOnline'));
+  setOpt(lvlEl, 'easy', t('lvlEasy'));
+  setOpt(lvlEl, 'medium', t('lvlMedium'));
+  setOpt(lvlEl, 'hard', t('lvlHard'));
+  setOpt(hintEl, 'beginner', t('hintBeginner'));
+  setOpt(hintEl, 'advanced', t('hintAdvanced'));
+  setOpt(hintEl, 'off', t('hintOff'));
+  setOpt(defEl, 'off', t('defOff'));
+  setOpt(defEl, 'on', t('defOn'));
+  setOpt(fxModeEl, 'full', t('fxFull'));
+  setOpt(fxModeEl, 'subtle', t('fxSubtle'));
+
+  $('helpBody').innerHTML = en
+    ? `<div class="help-item"><strong>Active Cards Stage:</strong> only tactics available right now appear on the left. Open the <strong>Tactic Deck (14)</strong> anytime to explore every card, how to spot it, and your mastery progress.</div>
+       <div class="help-item"><strong>Scoring &amp; Combos:</strong> earn XP for every tactic you execute! Get <strong>+25% Sharp Eye</strong> for executing without peeking at ghosts, <strong>×1.5</strong> in Advanced mode, <strong>+100</strong> on your first unlock of each card, and chain combos to climb ranks.</div>
+       <div class="help-item"><strong>Beginner vs Advanced:</strong> Beginner lets you click the glowing piece or card to view animated board effects and step through ghost moves (&#9664; &#9654; &#8635;). Advanced lights up only the card so you find the move yourself.</div>
+       <div class="help-item"><strong>Material &amp; Hanging Pieces:</strong> track captured pieces and material advantage (+N) above and below the board. Red squares highlight hanging pieces; right-click marks squares or draws arrows.</div>`
+    : `<div class="help-item"><strong>Cartas Ativas:</strong> à esquerda aparecem apenas as táticas reais do momento. Abra o <strong>Baralho Tático (14)</strong> quando quiser para conhecer todas as cartas, dicas de como achá-las e sua coleção.</div>
+       <div class="help-item"><strong>Pontos, Combos e Patentes:</strong> ganhe pontos ao executar táticas! Receba <strong>+25% Olho Clínico</strong> sem abrir os fantasmas, <strong>×1.5</strong> no modo Avançado, <strong>+100 pts</strong> ao desbloquear uma carta inédita e encadeie combos para subir de patente.</div>
+       <div class="help-item"><strong>Iniciante vs Avançado:</strong> no Iniciante, toque na peça dourada ou na carta para ver o efeito no tabuleiro e controlar os fantasmas (&#9664; &#9654; &#8635;). No Avançado, só a carta acende para treinar seu olho tático.</div>
+       <div class="help-item"><strong>Material e Peças Capturadas:</strong> acompanhe as peças comidas e a vantagem material (+N) nas barras do tabuleiro. Casa avermelhada indica peça pendurada; botão direito marca casas e desenha setas.</div>`;
+
+  paintSound();
+  paintScoreHud(false);
 }
 
 // ------------------------------------------------------------ sala online
@@ -722,6 +1264,10 @@ function sendSync(): void {
 
 function applyMoves(moves: string[]): void {
   resetView();
+  gameOverDismissed = false;
+  gameOverEl.classList.remove('show');
+  prog.resetMatch();
+  paintScoreHud(false);
   game = new Game();
   for (const u of moves) if (!game.moveUci(u)) break;
   stopGhost();
@@ -755,10 +1301,9 @@ async function onNet(m: NetMsg): Promise<void> {
       break;
     case 'move': {
       const n = game.history().length;
-      if (m.n < n && game.history()[m.n]?.uci === m.uci) return; // repetido
+      if (m.n < n && game.history()[m.n]?.uci === m.uci) return;
       const rec = m.n === n && game.turn() !== myColor ? game.moveUci(m.uci) : null;
       if (!rec) {
-        // Divergiu: o anfitrião manda o estado dele
         if (room.role === 'host') sendSync(); else room.send({ t: 'syncReq' });
         return;
       }
@@ -808,7 +1353,6 @@ function openRoom(role: 'host' | 'guest', code: string): void {
   });
   room = r;
   if (role === 'host') {
-    // Anfitrião volta à partida da mesma sala depois de recarregar a página
     let saved: { moves: string[]; hostColor: Color } | null = null;
     try { saved = JSON.parse(localStorage.getItem(hostKey(code)) ?? 'null'); } catch { saved = null; }
     hostColor = saved?.hostColor ?? 'w';
@@ -837,15 +1381,15 @@ function leaveRoom(): void {
 
 $('createRoom').onclick = () => openRoom('host', newRoomCode());
 $('copyLink').onclick = async () => {
-  try { await navigator.clipboard.writeText(linkEl.value); $('copyLink').textContent = 'Copiado'; }
+  try { await navigator.clipboard.writeText(linkEl.value); $('copyLink').textContent = t('copied'); }
   catch { linkEl.select(); }
-  setTimeout(() => { $('copyLink').textContent = 'Copiar'; }, 1500);
+  setTimeout(() => { $('copyLink').textContent = t('copy'); }, 1500);
 };
 
 $('resign').onclick = () => {
   if (busy || thinking || game.status().over) return;
   const loser: Color = online() ? myColor : cpuSide() ? (cpuSide() === 'w' ? 'b' : 'w') : game.turn();
-  if (!confirm('Desistir desta partida?')) return;
+  if (!confirm(t('confirmResign'))) return;
   game.end('resign', loser);
   clock.stop();
   if (online()) room?.send({ t: 'resign', color: loser });
@@ -856,8 +1400,7 @@ $('new').onclick = () => {
   if (busy || thinking) return;
   if (online()) {
     if (!room) return;
-    if (room.role !== 'host') { alert('Só quem criou a sala começa um jogo novo.'); return; }
-    // Troca as cores a cada jogo novo
+    if (room.role !== 'host') { alert(t('hostOnlyNew')); return; }
     hostColor = hostColor === 'w' ? 'b' : 'w';
     myColor = hostColor;
     applyMoves([]);
@@ -871,6 +1414,8 @@ $('new').onclick = () => {
 $('undo').onclick = () => {
   if (busy || thinking || online()) return;
   resetView();
+  gameOverDismissed = false;
+  gameOverEl.classList.remove('show');
   game.undo();
   if (cpuSide() === game.turn()) game.undo();
   if (clock.enabled && game.history().length) clock.start(game.turn()); else if (clock.enabled) clock.stop();
@@ -883,8 +1428,7 @@ $('flip').onclick = () => { board.setFlipped(!board.isFlipped()); paintClock(); 
 tcEl.onchange = () => {
   localStorage.setItem('deckmate-tempo', tcEl.value);
   if (online()) {
-    // Online, só quem criou a sala muda o tempo (vale para um jogo novo)
-    if (!room || room.role !== 'host') { alert('Só quem criou a sala escolhe o tempo.'); return; }
+    if (!room || room.role !== 'host') { alert(t('hostOnlyTime')); return; }
     applyMoves([]);
     saveHostGame();
     sendSync();
@@ -899,7 +1443,6 @@ oppEl.onchange = () => {
 };
 hintEl.onchange = () => { refresh(); void runAnalysis(); };
 
-// Navegação pelos lances (só consulta): botões, setas do teclado e clique no lance
 const curPly = () => viewPly ?? game.history().length;
 $('navFirst').onclick = () => showPly(0);
 $('navPrev').onclick = () => showPly(curPly() - 1);
@@ -907,15 +1450,20 @@ $('navNext').onclick = () => showPly(curPly() + 1);
 $('navLast').onclick = () => goLive();
 viewEl.onclick = () => goLive();
 window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { closeModals(); return; }
+  if (deckModal.classList.contains('open')) {
+    if (e.key === 'ArrowLeft') { e.preventDefault(); deck.step(-1); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); deck.step(1); }
+    return;
+  }
   const tag = (e.target as HTMLElement | null)?.tagName;
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (settingsModal.classList.contains('open') || helpModal.classList.contains('open')) return;
   const go: Record<string, () => void> = {
     ArrowLeft: () => showPly(curPly() - 1),
     ArrowRight: () => showPly(curPly() + 1),
     ArrowUp: () => showPly(0),
-    Home: () => showPly(0),
     ArrowDown: () => goLive(),
-    End: () => goLive(),
   };
   const f = go[e.key];
   if (f) { e.preventDefault(); f(); }
@@ -927,6 +1475,7 @@ window.addEventListener('keydown', (e) => {
   board,
   premove: () => premove,
   clock: () => clock,
+  progression: prog,
   busy: () => busy || thinking || board.isAnimating(),
   online: () => ({ role: room?.role ?? null, code: room?.code ?? null, connected: !!room?.connected, myColor, status: netStatus }),
   analysis: () => (analysisFen === game.fen() ? analysis : null),
@@ -934,6 +1483,8 @@ window.addEventListener('keydown', (e) => {
   play: (uci: string) => userMove(uci.slice(0, 2) as Square, uci.slice(2, 4) as Square, false),
   loadFen: (fen: string) => {
     resetView();
+    gameOverDismissed = false;
+    gameOverEl.classList.remove('show');
     game = new Game(fen);
     board.setPosition(game.fen());
     board.clearSelection();
@@ -942,7 +1493,8 @@ window.addEventListener('keydown', (e) => {
   },
 };
 
-// Link de convite (?sala=código) entra direto na sala; ?anfitriao=1 é o próprio criador voltando
+applyUiLang();
+
 {
   const q = new URLSearchParams(location.search);
   const code = q.get('sala');

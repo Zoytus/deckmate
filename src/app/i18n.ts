@@ -1,4 +1,4 @@
-/** Idioma das cartas: português ou inglês. */
+/** Idioma da interface, cartas, gamificação e enciclopédia: português ou inglês. */
 import { CARD_BY_ID, type TacticId } from '../tactics/cards';
 
 export type Lang = 'pt' | 'en';
@@ -44,14 +44,113 @@ const STR = {
   onBoard: ['Na posição', 'On the board'],
   yourChance: ['Sua chance', 'Your chance'],
   watchOut: ['Cuidado', 'Watch out'],
-  tapToSee: ['toque para ver', 'tap to see'],
-  none: ['Nenhuma tática agora', 'No tactic right now'],
-  analysing: ['Analisando a posição...', 'Analysing the position...'],
+  tapToSee: ['toque para ver', 'tap to preview'],
+  tapToHide: ['toque para esconder', 'tap to hide'],
+  none: ['Nenhuma carta ativa', 'No active card'],
+  noneSub: ['Jogue normalmente — uma carta surge aqui só quando a tática for real.', 'Play naturally — a card appears here only when a tactic is real.'],
+  analysing: ['Analisando a posição...', 'Analysing position...'],
   off: ['Dicas desligadas', 'Hints off'],
+  activeStageTitle: ['Cartas Ativas', 'Active Cards'],
+  deckTitle: ['Baralho Tático', 'Tactic Deck'],
+  openDeckBtn: ['Ver baralho', 'View deck'],
+  exploreDeckBtn: ['Explorar Baralho Tático', 'Explore Tactic Deck'],
+  activeCount: ['ativa', 'active'],
+  activeCountPl: ['ativas', 'active'],
+  tacticExecuted: ['executado!', 'executed!'],
+  tacticExecutedFem: ['executada!', 'executed!'],
+  bonusAdvanced: ['Modo Avançado ×1.5', 'Advanced Mode ×1.5'],
+  bonusSharpEye: ['Olho Clínico +25%', 'Sharp Eye +25%'],
+  bonusFirst: ['Nova carta +100', 'New card +100'],
+  bonusCombo: ['Combo', 'Combo'],
+  rankUp: ['Nova patente', 'Rank up'],
+  matchPoints: ['Pontos da partida', 'Match score'],
+  streak: ['Combo', 'Streak'],
+  collection: ['Coleção', 'Collection'],
+  mastered: ['dominadas', 'mastered'],
+  matchLandedTitle: ['Executadas nesta partida', 'Executed this match'],
+  deckSubtitle: ['Clique em qualquer carta para aprender como reconhecer a tática e ver sua pontuação.', 'Click any card to learn how to spot the tactic and check its point reward.'],
+  howToSpot: ['Como encontrar no tabuleiro', 'How to spot on the board'],
+  example: ['Na prática', 'In practice'],
+  reward: ['Recompensa base', 'Base reward'],
+  yourStats: ['Seu histórico nesta carta', 'Your record on this card'],
+  executedTimes: ['vezes executada', 'times executed'],
+  executedOnce: ['1 vez executada', 'Executed 1 time'],
+  notExecutedYet: ['Ainda não executada — encontre numa partida para +100 pts bônus!', 'Not executed yet — land it in a game for +100 bonus pts!'],
+  prevCard: ['Anterior', 'Previous'],
+  nextCard: ['Próxima', 'Next'],
+  bonusTip: ['Dica: execute sem abrir os fantasmas (+25%) ou no modo Avançado (×1.5) e encadeie combos!', 'Tip: execute without peeking at ghosts (+25%) or in Advanced mode (×1.5), and chain combos!'],
+  noCaptures: ['Sem capturas', 'No captures'],
+  materialLabel: ['Material', 'Material'],
+  advantageLabel: ['Vantagem', 'Advantage'],
+  newGame: ['Novo jogo', 'New game'],
+  undo: ['Desfazer', 'Undo'],
+  flip: ['Girar', 'Flip'],
+  resign: ['Desistir', 'Resign'],
+  settings: ['Configurações', 'Settings'],
+  help: ['Como jogar', 'How to play'],
+  close: ['Fechar', 'Close'],
+  soundOn: ['Som ligado', 'Sound on'],
+  soundOff: ['Som desligado', 'Sound off'],
+  opponent: ['Adversário', 'Opponent'],
+  oppCpuW: ['Computador (você de brancas)', 'Computer (play as White)'],
+  oppCpuB: ['Computador (você de pretas)', 'Computer (play as Black)'],
+  oppHuman: ['Dois jogadores (local)', 'Two players (local)'],
+  oppOnline: ['Online (amigo por link)', 'Online (friend via link)'],
+  level: ['Nível', 'Level'],
+  lvlEasy: ['Fácil', 'Easy'],
+  lvlMedium: ['Médio', 'Medium'],
+  lvlHard: ['Difícil', 'Hard'],
+  hints: ['Dicas', 'Hints'],
+  hintBeginner: ['Iniciante', 'Beginner'],
+  hintAdvanced: ['Avançado', 'Advanced'],
+  hintOff: ['Desligado', 'Off'],
+  time: ['Tempo', 'Time'],
+  defense: ['Cartas de defesa', 'Defense cards'],
+  defOff: ['Proibidas (só seus ataques)', 'Disabled (attacks only)'],
+  defOn: ['Permitidas (ver ameaças)', 'Enabled (show threats)'],
+  language: ['Idioma', 'Language'],
+  volume: ['Volume', 'Volume'],
+  fxIntensity: ['Efeitos visuais', 'Visual effects'],
+  fxFull: ['Completos', 'Full'],
+  fxSubtle: ['Sutis (menos brilho)', 'Subtle (calmer)'],
+  white: ['Brancas', 'White'],
+  black: ['Pretas', 'Black'],
+  you: ['Você', 'You'],
+  computer: ['Computador', 'Computer'],
+  friend: ['Amigo', 'Friend'],
+  whiteTurn: ['Brancas jogam', 'White to move'],
+  blackTurn: ['Pretas jogam', 'Black to move'],
+  yourTurn: ['Sua vez', 'Your turn'],
+  friendTurn: ['Vez do amigo', "Friend's turn"],
+  waitingFriend: ['Aguardando amigo', 'Waiting for friend'],
+  thinking: ['pensando...', 'thinking...'],
+  gameOver: ['Fim de partida', 'Game over'],
+  rematch: ['Nova partida', 'New game'],
+  reviewBoard: ['Rever tabuleiro', 'Review board'],
+  movesEmpty: ['Os lances da partida aparecerão aqui.', 'Game moves will appear here.'],
+  promoteTitle: ['Escolha a peça de promoção', 'Choose promotion piece'],
+  createRoom: ['Criar sala', 'Create room'],
+  copy: ['Copiar', 'Copy'],
+  copied: ['Copiado!', 'Copied!'],
+  ghostPrev: ['Passo anterior', 'Previous step'],
+  ghostPlay: ['Reproduzir / Pausar', 'Play / Pause'],
+  ghostNext: ['Próximo passo', 'Next step'],
+  ghostReplay: ['Repetir sequência', 'Replay sequence'],
+  confirmResign: ['Desistir desta partida?', 'Resign this game?'],
+  hostOnlyNew: ['Só quem criou a sala começa um jogo novo.', 'Only the room host can start a new game.'],
+  hostOnlyTime: ['Só quem criou a sala escolhe o tempo.', 'Only the room host can change the clock.'],
 } as const;
 
 export function t(k: keyof typeof STR): string {
   return STR[k][lang === 'en' ? 1 : 0];
+}
+
+const FEM_TACTICS = new Set<TacticId>(['pin', 'skewer', 'trappedPiece', 'attraction', 'promotion']);
+export function tacticExecutedLabel(id: TacticId, mateIn?: number | null): string {
+  const name = cardName(id, mateIn);
+  if (id === 'mate' || id === 'backRankMate') return `${name}!`;
+  if (lang === 'en') return `${name} ${t('tacticExecuted')}`;
+  return `${name} ${FEM_TACTICS.has(id) ? t('tacticExecutedFem') : t('tacticExecuted')}`;
 }
 
 // ---------------------------------------------------------------- descrição das situações
@@ -59,7 +158,6 @@ export function t(k: keyof typeof STR): string {
 const PT_NAMES: Record<string, [string, boolean]> = { p: ['peão', false], n: ['cavalo', false], b: ['bispo', false], r: ['torre', true], q: ['dama', true], k: ['rei', false] };
 const EN_NAMES: Record<string, string> = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
 
-/** "o cavalo de f6" / "the knight on f6". */
 function piece(board: Map<string, string>, sq: string, cap = false): string {
   const code = (board.get(sq) ?? 'p').toLowerCase();
   let s: string;
@@ -77,14 +175,12 @@ const list = (xs: string[]) => {
   return xs.length <= 1 ? xs.join('') : xs.slice(0, -1).join(', ') + and + xs[xs.length - 1];
 };
 
-/** Contrações do português: "de o" vira "do", "por a" vira "pela". */
 function contract(s: string): string {
   return s
     .replace(/\bde o\b/g, 'do').replace(/\bde a\b/g, 'da')
     .replace(/\bpor o\b/g, 'pelo').replace(/\bpor a\b/g, 'pela');
 }
 
-/** Frase curta explicando a situação no tabuleiro. */
 export function describeState(id: TacticId, key: string, targets: string[], board: Map<string, string>): string {
   const s = rawState(id, key, targets, board);
   return lang === 'en' ? s : contract(s);

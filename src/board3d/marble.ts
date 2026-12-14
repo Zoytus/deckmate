@@ -118,33 +118,33 @@ export function marbleImage(size: number, seed = 1337): ImageData {
  * esquerdo da coluna da esquerda, letras no canto inferior direito da fileira de baixo.
  * `flipped`: visão das pretas (textos girados 180 graus para ficarem de pé na tela).
  */
-export function drawBoard(canvas: HTMLCanvasElement, base: ImageData, flipped: boolean): void {
+export function drawBoard(canvas: HTMLCanvasElement, base: ImageData, flipped: boolean, upright2d = false): void {
   const size = base.width;
   const sq = size / 8;
   const ctx = canvas.getContext('2d')!;
   ctx.putImageData(base, 0, 0);
-  const fs = Math.round(sq * 0.21);
+  const fs = Math.round(sq * 0.195);
   ctx.font = `700 ${fs}px "Segoe UI", system-ui, sans-serif`;
-  const pad = sq * 0.07;
+  const pad = sq * 0.065;
   const files = 'abcdefgh';
-  const colorFor = (col: number, row: number) => ((col + (7 - row)) % 2 === 1 ? DARK_HEX : LIGHT_HEX);
+  const colorFor = (col: number, row: number) => ((col + (7 - row)) % 2 === 1 ? '#537a99' : '#e8f1f7');
 
-  const label = (text: string, col: number, row: number, corner: 'tl' | 'br') => {
+  const label = (text: string, col: number, row: number, corner: 'tl' | 'br', rotate180 = false) => {
     const x0 = col * sq;
     const y0 = row * sq;
     ctx.save();
     ctx.fillStyle = colorFor(col, row);
-    if (!flipped) {
+    if (!rotate180) {
       ctx.textAlign = corner === 'tl' ? 'left' : 'right';
       ctx.textBaseline = corner === 'tl' ? 'top' : 'bottom';
-      ctx.fillText(text, corner === 'tl' ? x0 + pad : x0 + sq - pad, corner === 'tl' ? y0 + pad * 0.6 : y0 + sq - pad * 0.4);
+      ctx.fillText(text, corner === 'tl' ? x0 + pad : x0 + sq - pad, corner === 'tl' ? y0 + pad * 0.65 : y0 + sq - pad * 0.45);
     } else {
-      // Na visão das pretas o tabuleiro aparece girado: escreve de cabeça para baixo no canto oposto
+      // Na visão das pretas em 3D a câmera gira 180°: escreve invertido para ficar de pé
       ctx.translate(x0 + sq / 2, y0 + sq / 2);
       ctx.rotate(Math.PI);
       ctx.textAlign = corner === 'tl' ? 'left' : 'right';
       ctx.textBaseline = corner === 'tl' ? 'top' : 'bottom';
-      ctx.fillText(text, corner === 'tl' ? -sq / 2 + pad : sq / 2 - pad, corner === 'tl' ? -sq / 2 + pad * 0.6 : sq / 2 - pad * 0.4);
+      ctx.fillText(text, corner === 'tl' ? -sq / 2 + pad : sq / 2 - pad, corner === 'tl' ? -sq / 2 + pad * 0.65 : sq / 2 - pad * 0.45);
     }
     ctx.restore();
   };
@@ -153,9 +153,12 @@ export function drawBoard(canvas: HTMLCanvasElement, base: ImageData, flipped: b
     if (!flipped) {
       label(String(8 - i), 0, i, 'tl'); // coluna a, fileiras 8..1
       label(files[i], i, 7, 'br'); // fileira 1, colunas a..h
+    } else if (upright2d) {
+      label(String(i + 1), 0, i, 'tl'); // coluna h vista pela esquerda das pretas: 1..8 de cima para baixo
+      label(files[7 - i], i, 7, 'br'); // fileira 8 vista por baixo: h..a da esquerda para direita
     } else {
-      label(String(8 - i), 7, i, 'tl'); // coluna h vista pela esquerda das pretas
-      label(files[i], i, 0, 'br'); // fileira 8 vista por baixo
+      label(String(8 - i), 7, i, 'tl', true);
+      label(files[i], i, 0, 'br', true);
     }
   }
 }
